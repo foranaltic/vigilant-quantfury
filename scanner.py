@@ -1,4 +1,8 @@
-import os, requests, yfinance as yf, pandas as pd, numpy as np
+import os
+import requests
+import yfinance as yf
+import pandas as pd
+import numpy as np
 from datetime import datetime
 import pytz
 
@@ -23,7 +27,10 @@ FUTURES_TARGETS = {
 }
 
 def send_telegram(msg):
-    url = f"https://telegram.org{TOKEN}/sendMessage"
+    if not TOKEN or not CHAT_ID:
+        print("Falten TELEGRAM_TOKEN o TELEGRAM_CHAT_ID")
+        return
+    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     requests.post(url, json={"chat_id": CHAT_ID, "text": msg, "parse_mode": "Markdown"})
 
 def calc_psar(df, iaf=0.02, maxaf=0.2):
@@ -76,25 +83,31 @@ def get_data(ticker, interval, period):
 def check_crypto_thermometer():
     greens, reds = 0, 0
     for t in THERMOMETER:
-        df4 = get_data(t, "1h", "15d").resample("4h").agg({'Open':'first','High':'max','Low':'min','Close':'last'}).dropna()
+        df1h = get_data(t, "1h", "15d")
+        if df1h.empty:
+            continue
+        df4 = df1h.resample("4h").agg({'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last'}).dropna()
         df4 = add_indicators(df4)
         last = df4.iloc[-1]
         if last['Close'] > last['BB_MID'] and last['SAR'] < last['Close']:
             greens += 1
         elif last['Close'] < last['BB_MID'] and last['SAR'] > last['Close']:
             reds += 1
-    if greens == len(THERMOMETER): return "LONG"
-    if reds == len(THERMOMETER): return "SHORT"
+    if greens == len(THERMOMETER):
+        return "LONG"
+    if reds == len(THERMOMETER):
+        return "SHORT"
     return "MIXED"
 
 def evaluate_asset(ticker, label, max_val, allowed_bias, now_str):
     df1h = get_data(ticker, "1h", "10d")
-    df4h = df1h.resample("4h").agg({'Open':'first','High':'max','Low':'min','Close':'last'}).dropna()
-    df4h = add_indicators(df4h)
     df15 = get_data(ticker, "15m", "5d")
+    if len(df1h) < 25 or len(df15) < 25:
+        return None
+    df4h = df1h.resample("4h").agg({'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last'}).dropna()
+    df4h = add_indicators(df4h)
     
     c4, c1, c15 = df4h.iloc[-1], df1h.iloc[-1], df15.iloc[-1]
-    p15 = df15.iloc[-2]
     price = c15['Close']
     
     # Comprovar LONG
@@ -139,18 +152,20 @@ def main():
     if thermo in ("LONG", "SHORT"):
         for t, (lbl, mval) in CRYPTO_TARGETS.items():
             sig = evaluate_asset(t, lbl, mval, thermo, now_str)
-            if sig: signals.append(sig)
+            if sig:
+                signals.append(sig)
             
     # 2. Futurs 24h
     for t, (lbl, mval) in FUTURES_TARGETS.items():
         sig = evaluate_asset(t, lbl, mval, "ALL", now_str)
-        if sig: signals.append(sig)
+        if sig:
+            signals.append(sig)
 
-    for s in signals[:2]: # Màxim 2 operacions simultànies segons Protocol
+    for s in signals[:2]:
         send_telegram(s)
+
     if not signals:
         send_telegram(f"✅ *Vigilant Actiu* ({now_str}) — Termòmetre Cripto: `{thermo}` | Sense entrades ara mateix.")
-    
 
 if __name__ == "__main__":
     main()
