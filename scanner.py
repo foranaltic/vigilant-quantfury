@@ -148,6 +148,9 @@ def main():
 
     for s in signals[:2]: # Màxim 2 operacions simultànies segons Protocol
         send_telegram(s)
+    if not signals:
+        send_telegram(f"✅ *Vigilant Actiu* ({now_str}) — Termòmetre Cripto: `{thermo}` | Sense entrades ara mateix.")
+    
 
 if __name__ == "__main__":
     main()
