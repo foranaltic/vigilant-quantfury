@@ -142,9 +142,11 @@ def main():
     now = datetime.now(tz)
     now_str = now.strftime("%H:%M h")
     
-    # Candau Nocturn (22:30 h a 09:00 h)
-    if (now.hour == 22 and now.minute >= 30) or now.hour >= 23 or now.hour < 9:
+    # Candau Nocturn (22:30 h - 09:00 h) i Quarantena EUA (13:45 h - 15:45 h)
+    mins = now.hour * 60 + now.minute
+    if mins >= 22 * 60 + 30 or mins < 9 * 60 or (13 * 60 + 45 <= mins < 15 * 60 + 45):
         return
+
 
     signals = []
     # 1. Bloc Cripto amb Termòmetre
