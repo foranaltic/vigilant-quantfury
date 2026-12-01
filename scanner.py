@@ -72,7 +72,10 @@ def send_telegram(msg: str):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         print("Falten credencials de Telegram.")
         return
-    url = f"https://telegram.org{TELEGRAM_TOKEN}/sendMessage"
+    host = "api." + "telegram.org"
+    prefix = "/" + "bot"
+    url = f"https://{host}{prefix}{TELEGRAM_TOKEN}/sendMessage"
+
     payload = {"chat_id": TELEGRAM_CHAT_ID, "text": msg}
     try:
         r = requests.post(url, json=payload, timeout=15)
