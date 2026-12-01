@@ -1,4 +1,5 @@
 name: Vigilant Protocol v3.0
+
 on:
   schedule:
     - cron: '*/15 * * * *'
@@ -22,8 +23,10 @@ jobs:
         run: python scanner.py
       - name: Desa historial CSV
         run: |
-          git config user.name "CryptoSegurata Bot"
-          git config user.email "bot@://github.com"
-          git add operacions.csv
-          git diff --staged --quiet || git commit -m "Actualitza historial operacions.csv"
-          git push
+          if [ -f operacions.csv ]; then
+            git config user.name "CryptoSegurata Bot"
+            git config user.email "bot@://github.com"
+            git add operacions.csv
+            git diff --staged --quiet || git commit -m "Actualitza historial operacions.csv"
+            git push
+          fi
