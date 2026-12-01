@@ -82,6 +82,7 @@ def send_telegram(msg: str):
 
 
 
+
 def load_state() -> dict:
     if os.path.exists(STATE_FILE):
         try:
