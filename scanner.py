@@ -75,14 +75,12 @@ def send_telegram(msg: str):
     host = "api." + "telegram.org"
     prefix = "/" + "bot"
     url = f"https://{host}{prefix}{TELEGRAM_TOKEN}/sendMessage"
-
-    payload = {"chat_id": TELEGRAM_CHAT_ID, "text": msg}
+    payload = {"chat_id": TELEGRAM_CHAT_ID, "text": msg, "parse_mode": "HTML"}
     try:
         r = requests.post(url, json=payload, timeout=15)
-        print(f"Telegram status: {r.status_code} | {r.text}")
+        print(f"Telegram status: {r.status_code}")
     except Exception as e:
         print(f"Error enviant Telegram: {e}")
-
 
 
 
