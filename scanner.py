@@ -1,93 +1,101 @@
 """
-PROTOCOL MESTRE v3.4 - FONT ÚNICA DE VERITAT (vigilant-quantfury)
-- Actius vigilats: Criptos 24/7 + Futurs Continus 24h (Or, Plata, Coure, WTI, Brent, Gas Natural, S&P 500, Nasdaq, Dow Jones, VIX).
-- Horaris (Europe/Madrid): Candau nocturn (22:30 - 09:00) i Quarantena EUA (13:45 - 15:45).
-- Filtres d'eficiència: ADX(14) > 20 en 1h, Termòmetre Cripto (BTC + ETH alineats + mín. 4/6 en 4h),
-  Bollinger(20,2), Parabolic SAR(0.02,0.02,0.2), Stoch RSI(14,14,3,3) en espelma tancada de 15m + Volum > SMA(20).
-- Execució immediata: Marge vàlid ±0,15 %, SL estructural d'1h (0,35 % - 2,0 %), Target ràtio 1:1,7.
-- Anti-duplicats: No repeteix senyals per a un actiu si ja té una operació OBERTA o va saltar fa menys de 2h.
-- Sortida Telegram: Sempre envia fitxa completa (Tipus d'ordre, Valor màxim, Precio orientatiu, Marge vàlid, SL, Target).
+================================================================================
+PROTOCOL MESTRE v3.5 — FONT ÚNICA DE VERITAT (foranaltic/vigilant-quantfury)
+================================================================================
+- Horari operatiu (CET): 09:00 - 13:45 i 15:45 - 22:30 (Candau nocturn i quarantena EUA).
+- Actius vigilats (24h): Criptomonedes (BTC, ETH, SOL, XRP, BCH, LTC, DOT, ZEC, HYPE)
+  i Futurs continus (Or, Plata, Coure, Petroli WTI, Brent, Gas Natural, S&P 500,
+  Nasdaq 100, Dow Jones, VIX).
+- Indicadors obligatoris: Bollinger (20, 2), Parabolic SAR (0.02, 0.02, 0.2),
+  Stoch RSI (14, 14, 3, 3), ADX (14) > 20 en 1h i Volum 15m > Mitjana(20).
+- Termòmetre Cripto (4h): BTC i ETH alineats + mínim 4/6 del bloc cripto.
+- Ordres: Immediates al gir confirmat en espelma tancada de 15m (marge vàlid ±0,15 %).
+- Gestió del risc: SL estructural d'1h (0,35 % - 2,0 %), Target ràtio 1:1,7,
+  màxim 2 operacions obertes simultànies i cooldown de 2 hores per actiu.
+================================================================================
 """
 
 import os
 import csv
-import datetime
+from datetime import datetime, time, timedelta
 import pytz
 import requests
-import yfinance as yf
 import pandas as pd
 import numpy as np
+import yfinance as yf
 
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
+# --- CONFIGURACIÓ TELEGRAM I FITXERS ---
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "7027082388")
 CSV_FILE = "operacions.csv"
-TZ = pytz.timezone("Europe/Madrid")
+TZ_MADRID = pytz.timezone("Europe/Madrid")
 
-CRYPTOS = {
-    "BTC/USD": "BTC-USD",
-    "ETH/USD": "ETH-USD",
-    "SOL/USD": "SOL-USD",
-    "XRP/USD": "XRP-USD",
-    "BCH/USD": "BCH-USD",
-    "LTC/USD": "LTC-USD",
-    "DOT/USD": "DOT-USD",
-    "ZEC/USD": "ZEC-USD",
-    "HYPE/USD": "HYPE-USD",
+# --- UNIVERS D'ACTIUS 24H ---
+ACTIUS = {
+    # Criptomonedes 24/7
+    "BTC/USD": {"ticker": "BTC-USD", "tipus": "CRIPTO", "valor_max": "15.000 $ – 25.000 $"},
+    "ETH/USD": {"ticker": "ETH-USD", "tipus": "CRIPTO", "valor_max": "15.000 $ – 25.000 $"},
+    "SOL/USD": {"ticker": "SOL-USD", "tipus": "CRIPTO", "valor_max": "10.000 $ – 15.000 $"},
+    "XRP/USD": {"ticker": "XRP-USD", "tipus": "CRIPTO", "valor_max": "10.000 $ – 15.000 $"},
+    "BCH/USD": {"ticker": "BCH-USD", "tipus": "CRIPTO", "valor_max": "10.000 $ – 15.000 $"},
+    "LTC/USD": {"ticker": "LTC-USD", "tipus": "CRIPTO", "valor_max": "10.000 $ – 15.000 $"},
+    "DOT/USD": {"ticker": "DOT-USD", "tipus": "CRIPTO", "valor_max": "10.000 $ – 15.000 $"},
+    "ZEC/USD": {"ticker": "ZEC-USD", "tipus": "CRIPTO", "valor_max": "10.000 $ – 15.000 $"},
+    "HYPE/USD": {"ticker": "HYPE32196-USD", "tipus": "CRIPTO", "valor_max": "10.000 $ – 15.000 $"},
+    # Futurs Continus 24h (Metalls, Energia, Índexs i Volatilitat)
+    "OR (GC=F)": {"ticker": "GC=F", "tipus": "FUTUR", "valor_max": "15.000 $ – 25.000 $"},
+    "PLATA (SI=F)": {"ticker": "SI=F", "tipus": "FUTUR", "valor_max": "15.000 $ – 25.000 $"},
+    "COURE (HG=F)": {"ticker": "HG=F", "tipus": "FUTUR", "valor_max": "15.000 $ – 25.000 $"},
+    "PETROLI WTI (CL=F)": {"ticker": "CL=F", "tipus": "FUTUR", "valor_max": "15.000 $ – 25.000 $"},
+    "PETROLI BRENT (BZ=F)": {"ticker": "BZ=F", "tipus": "FUTUR", "valor_max": "15.000 $ – 25.000 $"},
+    "GAS NATURAL (NG=F)": {"ticker": "NG=F", "tipus": "FUTUR", "valor_max": "10.000 $ – 15.000 $"},
+    "S&P 500 (ES=F)": {"ticker": "ES=F", "tipus": "FUTUR", "valor_max": "15.000 $ – 25.000 $"},
+    "NASDAQ 100 (NQ=F)": {"ticker": "NQ=F", "tipus": "FUTUR", "valor_max": "15.000 $ – 25.000 $"},
+    "DOW JONES (YM=F)": {"ticker": "YM=F", "tipus": "FUTUR", "valor_max": "15.000 $ – 25.000 $"},
+    "VIX (VXZ6)": {"ticker": "^VIX", "tipus": "FUTUR", "valor_max": "10.000 $ – 15.000 $"},
 }
 
-FUTURES = {
-    "OR (GC=F)": "GC=F",
-    "PLATA (SI=F)": "SI=F",
-    "COURE (HG=F)": "HG=F",
-    "PETROLI WTI (CL=F)": "CL=F",
-    "PETROLI BRENT (BZ=F)": "BZ=F",
-    "GAS NATURAL (NG=F)": "NG=F",
-    "S&P 500 (ES=F)": "ES=F",
-    "NASDAQ 100 (NQ=F)": "NQ=F",
-    "DOW JONES (YM=F)": "YM=F",
-    "VIX (VXZ6)": "^VIX",
-}
-
-MAJORS_AND_FUTURES = {"BTC/USD", "ETH/USD"} | set(FUTURES.keys())
-THERMOMETER_COINS = ["BTC-USD", "ETH-USD", "XRP-USD", "BCH-USD", "LTC-USD", "DOT-USD"]
+BLOC_TERMOMETRE = ["BTC-USD", "ETH-USD", "XRP-USD", "BCH-USD", "LTC-USD", "DOT-USD"]
 
 
-def send_telegram(text: str):
+def enviar_telegram(missatge: str):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         print("Falten credencials de Telegram.")
         return
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     payload = {
         "chat_id": TELEGRAM_CHAT_ID,
-        "text": text,
+        "text": missatge,
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
     }
     try:
-        r = requests.post(url, json=payload, timeout=15)
-        print("Telegram status:", r.status_code)
+        requests.post(url, json=payload, timeout=15)
     except Exception as e:
-        print("Error enviant Telegram:", e)
+        print(f"Error enviant Telegram: {e}")
 
 
-def is_market_locked(now: datetime.datetime) -> tuple[bool, str]:
-    t = now.time()
+def es_horari_operatiu(ara: datetime) -> tuple[bool, str]:
+    hora_actual = ara.time()
     # Candau nocturn: 22:30 - 09:00
-    if t >= datetime.time(22, 30) or t < datetime.time(9, 0):
-        return True, "Candau nocturn (22:30 h – 09:00 h)"
+    if hora_actual >= time(22, 30) or hora_actual < time(9, 0):
+        return False, "Candau nocturn (22:30 h – 09:00 h)"
     # Quarantena obertura EUA: 13:45 - 15:45
-    if datetime.time(13, 45) <= t < datetime.time(15, 45):
-        return True, "Quarantena EUA (13:45 h – 15:45 h)"
-    return False, "Mercat obert (Cripto + Futurs)"
+    if time(13, 45) <= hora_actual < time(15, 45):
+        return False, "Quarantena EUA (13:45 h – 15:45 h)"
+    return True, "Mercat obert (Cripto + Futurs)"
 
 
-def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
+def calcular_indicadors(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+
     close = df["Close"]
     high = df["High"]
     low = df["Low"]
 
-    # Bollinger (20, 2)
+    # Bollinger Bands (20, 2)
     df["BB_MID"] = close.rolling(20).mean()
     bb_std = close.rolling(20).std()
     df["BB_UP"] = df["BB_MID"] + 2 * bb_std
@@ -97,35 +105,34 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     psar = close.copy()
     bull = True
     af = 0.02
-    max_af = 0.2
-    ep = high.iloc[0]
-    psar.iloc[0] = low.iloc[0]
-    for i in range(1, len(df)):
-        prev_psar = psar.iloc[i - 1]
+    ep = low.iloc[0]
+    hp = high.iloc[0]
+    lp = low.iloc[0]
+    for i in range(2, len(df)):
         if bull:
-            psar.iloc[i] = prev_psar + af * (ep - prev_psar)
-            psar.iloc[i] = min(psar.iloc[i], low.iloc[i - 1], low.iloc[max(0, i - 2)])
+            psar.iloc[i] = psar.iloc[i - 1] + af * (hp - psar.iloc[i - 1])
+            psar.iloc[i] = min(psar.iloc[i], low.iloc[i - 1], low.iloc[i - 2])
             if low.iloc[i] < psar.iloc[i]:
                 bull = False
-                psar.iloc[i] = ep
-                ep = low.iloc[i]
+                psar.iloc[i] = hp
+                lp = low.iloc[i]
                 af = 0.02
             else:
-                if high.iloc[i] > ep:
-                    ep = high.iloc[i]
-                    af = min(af + 0.02, max_af)
+                if high.iloc[i] > hp:
+                    hp = high.iloc[i]
+                    af = min(af + 0.02, 0.2)
         else:
-            psar.iloc[i] = prev_psar + af * (ep - prev_psar)
-            psar.iloc[i] = max(psar.iloc[i], high.iloc[i - 1], high.iloc[max(0, i - 2)])
+            psar.iloc[i] = psar.iloc[i - 1] + af * (lp - psar.iloc[i - 1])
+            psar.iloc[i] = max(psar.iloc[i], high.iloc[i - 1], high.iloc[i - 2])
             if high.iloc[i] > psar.iloc[i]:
                 bull = True
-                psar.iloc[i] = ep
-                ep = high.iloc[i]
+                psar.iloc[i] = lp
+                hp = high.iloc[i]
                 af = 0.02
             else:
-                if low.iloc[i] < ep:
-                    ep = low.iloc[i]
-                    af = min(af + 0.02, max_af)
+                if low.iloc[i] < lp:
+                    lp = low.iloc[i]
+                    af = min(af + 0.02, 0.2)
     df["PSAR"] = psar
 
     # Stoch RSI (14, 14, 3, 3)
@@ -136,8 +143,8 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     rsi = 100 - (100 / (1 + rs))
     min_rsi = rsi.rolling(14).min()
     max_rsi = rsi.rolling(14).max()
-    stoch_rsi = ((rsi - min_rsi) / (max_rsi - min_rsi).replace(0, np.nan)) * 100
-    df["STOCH_K"] = stoch_rsi.rolling(3).mean()
+    stoch = 100 * (rsi - min_rsi) / (max_rsi - min_rsi).replace(0, np.nan)
+    df["STOCH_K"] = stoch.rolling(3).mean()
     df["STOCH_D"] = df["STOCH_K"].rolling(3).mean()
 
     # ADX (14)
@@ -150,349 +157,330 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     down_move = -low.diff()
     plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
     minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
-    plus_di = 100 * (pd.Series(plus_dm, index=df.index).rolling(14).mean() / atr)
-    minus_di = 100 * (pd.Series(minus_dm, index=df.index).rolling(14).mean() / atr)
-    dx = (abs(plus_di - minus_di) / (plus_di + minus_di).replace(0, np.nan)) * 100
+    plus_di = 100 * pd.Series(plus_dm, index=df.index).rolling(14).mean() / atr
+    minus_di = 100 * pd.Series(minus_dm, index=df.index).rolling(14).mean() / atr
+    dx = 100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)
     df["ADX"] = dx.rolling(14).mean()
 
-    # Volum SMA 20
+    # Mitjana Volum (20)
     if "Volume" in df.columns:
-        df["VOL_SMA20"] = df["Volume"].rolling(20).mean()
+        df["VOL_MA20"] = df["Volume"].rolling(20).mean()
     else:
-        df["VOL_SMA20"] = 0
+        df["VOL_MA20"] = 0.0
 
     return df
 
 
-def fetch_df(ticker: str, period: str, interval: str) -> pd.DataFrame | None:
+def descarregar_dades(ticker: str, interval: str, period: str) -> pd.DataFrame | None:
     try:
-        df = yf.download(ticker, period=period, interval=interval, progress=False, auto_adjust=True)
-        if df is None or df.empty:
+        df = yf.download(ticker, interval=interval, period=period, progress=False, auto_adjust=True)
+        if df is None or len(df) < 30:
             return None
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = df.columns.get_level_values(0)
-        df = df.dropna(subset=["Close", "High", "Low"])
-        if len(df) < 30:
-            return None
-        return compute_indicators(df)
+        return calcular_indicadors(df)
     except Exception:
         return None
 
 
-def get_crypto_thermometer() -> tuple[str, int, int]:
-    bulls = 0
-    bears = 0
-    btc_dir = 0
-    eth_dir = 0
-
-    for ticker in THERMOMETER_COINS:
-        df4 = fetch_df(ticker, period="30d", interval="1h")
-        if df4 is None:
+def avaluar_termometre_cripto() -> tuple[str, str]:
+    estats = {}
+    for tk in BLOC_TERMOMETRE:
+        df4h = descarregar_dades(tk, "4h", "30d")
+        if df4h is None:
+            estats[tk] = "NEUTRE"
             continue
-        df4 = df4.resample("4h").agg({
-            "Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"
-        }).dropna()
-        if len(df4) < 25:
-            continue
-        df4 = compute_indicators(df4)
-        last = df4.iloc[-1]
-        is_bull = (last["Close"] > last["BB_MID"]) and (last["Close"] > last["PSAR"])
-        is_bear = (last["Close"] < last["BB_MID"]) and (last["Close"] < last["PSAR"])
+        ult = df4h.iloc[-1]
+        if ult["Close"] > ult["BB_MID"] and ult["Close"] > ult["PSAR"]:
+            estats[tk] = "VERD"
+        elif ult["Close"] < ult["BB_MID"] and ult["Close"] < ult["PSAR"]:
+            estats[tk] = "VERMELL"
+        else:
+            estats[tk] = "NEUTRE"
 
-        if is_bull:
-            bulls += 1
-            if ticker == "BTC-USD":
-                btc_dir = 1
-            elif ticker == "ETH-USD":
-                eth_dir = 1
-        elif is_bear:
-            bears += 1
-            if ticker == "BTC-USD":
-                btc_dir = -1
-            elif ticker == "ETH-USD":
-                eth_dir = -1
+    verds = sum(1 for v in estats.values() if v == "VERD")
+    vermells = sum(1 for v in estats.values() if v == "VERMELL")
+    btc = estats.get("BTC-USD", "NEUTRE")
+    eth = estats.get("ETH-USD", "NEUTRE")
 
-    if btc_dir == 1 and eth_dir == 1 and bulls >= 4:
-        return "BULL", bulls, bears
-    if btc_dir == -1 and eth_dir == -1 and bears >= 4:
-        return "BEAR", bulls, bears
-    return "MIXED", bulls, bears
+    if btc == "VERD" and eth == "VERD" and verds >= 4:
+        return "BULL", "ALCISTA (Cripto ACTIU — només LONG)"
+    if btc == "VERMELL" and eth == "VERMELL" and vermells >= 4:
+        return "BEAR", "BAIXISTA (Cripto ACTIU — només SHORT)"
+    if btc != eth:
+        return "BLOCK", "SENSE TENDÈNCIA (Cripto BLOQUEJAT — BTC i ETH no coincideixen)"
+    return "BLOCK", "SENSE TENDÈNCIA (Cripto BLOQUEJAT — mercat dividit)"
 
 
-def get_vix_status() -> tuple[float, str]:
-    df = fetch_df("^VIX", period="5d", interval="15m")
-    if df is None or df.empty:
-        return 0.0, "SENSE DADES"
-    val = float(df["Close"].iloc[-1])
-    if val < 18.0:
-        return val, "CALMA"
-    if val < 25.0:
-        return val, "INCERTESA"
-    return val, "POR ALTA"
+def obtenir_estat_vix() -> str:
+    df_vix = descarregar_dades("^VIX", "1h", "5d")
+    if df_vix is None:
+        return "No disponible"
+    val = float(df_vix["Close"].iloc[-1])
+    if val < 18:
+        nivell = "CALMA"
+    elif val < 25:
+        nivell = "INCERTESA"
+    else:
+        nivell = "POR ALTA"
+    return f"{val:.2f} ({nivell})"
 
 
-def load_csv_rows() -> list[dict]:
-    if not os.path.exists(CSV_FILE):
-        return []
-    with open(CSV_FILE, mode="r", newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
-
-
-def save_csv_rows(rows: list[dict]):
-    fieldnames = [
-        "Data_Hora", "Actiu", "Direccio", "Entrada",
-        "Marge_Min", "Marge_Max", "Stop_Loss", "Target_1_17", "Estat"
+def gestionar_csv_auditoria(ara: datetime) -> list[dict]:
+    columnes = [
+        "Data_Hora", "Actiu", "Direccio", "Entrada", "Marge_Min",
+        "Marge_Max", "Stop_Loss", "Target_1_17", "Estat"
     ]
-    with open(CSV_FILE, mode="w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(rows)
+    if not os.path.exists(CSV_FILE):
+        with open(CSV_FILE, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=columnes)
+            writer.writeheader()
+        return []
 
+    with open(CSV_FILE, "r", newline="", encoding="utf-8") as f:
+        files = list(csv.DictReader(f))
 
-def audit_open_operations(rows: list[dict], all_assets: dict) -> list[dict]:
-    for row in rows:
-        if row.get("Estat") != "OBERTA":
+    actualitzat = False
+    for fila in files:
+        if fila.get("Estat") != "OBERTA":
             continue
-        actiu = row["Actiu"]
-        ticker = all_assets.get(actiu)
-        if not ticker:
-            continue
-        df = fetch_df(ticker, period="5d", interval="15m")
-        if df is None or df.empty:
+        nom_actiu = fila["Actiu"]
+        info = ACTIUS.get(nom_actiu)
+        if not info:
             continue
         try:
-            open_dt = TZ.localize(datetime.datetime.strptime(row["Data_Hora"], "%Y-%m-%d %H:%M"))
-            df_idx = df.index.tz_convert(TZ) if df.index.tzinfo else df.index.tz_localize("UTC").tz_convert(TZ)
-            sub = df[df_idx >= open_dt]
-            if sub.empty:
-                continue
-            sl = float(row["Stop_Loss"])
-            tp = float(row["Target_1_17"])
-            direccio = row["Direccio"]
-            for _, candle in sub.iterrows():
-                if direccio == "LONG":
-                    if candle["Low"] <= sl:
-                        row["Estat"] = "NEGATIU (-1.0R)"
-                        break
-                    if candle["High"] >= tp:
-                        row["Estat"] = "POSITIU (+1.7R)"
-                        break
-                elif direccio == "SHORT":
-                    if candle["High"] >= sl:
-                        row["Estat"] = "NEGATIU (-1.0R)"
-                        break
-                    if candle["Low"] <= tp:
-                        row["Estat"] = "POSITIU (+1.7R)"
-                        break
+            dt_entrada = TZ_MADRID.localize(datetime.strptime(fila["Data_Hora"], "%Y-%m-%d %H:%M"))
+            sl = float(fila["Stop_Loss"])
+            tg = float(fila["Target_1_17"])
+            direccio = fila["Direccio"]
         except Exception:
             continue
-    return rows
 
-
-def has_recent_or_open_signal(rows: list[dict], actiu: str, now: datetime.datetime) -> bool:
-    for row in rows:
-        if row.get("Actiu") != actiu:
+        df15 = descarregar_dades(info["ticker"], "15m", "5d")
+        if df15 is None:
             continue
-        if row.get("Estat") == "OBERTA":
-            return True
-        try:
-            dt = TZ.localize(datetime.datetime.strptime(row["Data_Hora"], "%Y-%m-%d %H:%M"))
-            if (now - dt).total_seconds() < 7200:  # Cooldown de 2 hores
-                return True
-        except Exception:
-            continue
-    return False
+
+        idx_madrid = df15.index.tz_convert(TZ_MADRID) if df15.index.tz is not None else df15.index.tz_localize("UTC").tz_convert(TZ_MADRID)
+        df_post = df15[idx_madrid > dt_entrada]
+        for _, row in df_post.iterrows():
+            hi = float(row["High"])
+            lo = float(row["Low"])
+            if direccio == "LONG":
+                if lo <= sl:
+                    fila["Estat"] = "NEGATIU (-1.0R)"
+                    actualitzat = True
+                    break
+                if hi >= tg:
+                    fila["Estat"] = "POSITIU (+1.7R)"
+                    actualitzat = True
+                    break
+            elif direccio == "SHORT":
+                if hi >= sl:
+                    fila["Estat"] = "NEGATIU (-1.0R)"
+                    actualitzat = True
+                    break
+                if lo <= tg:
+                    fila["Estat"] = "POSITIU (+1.7R)"
+                    actualitzat = True
+                    break
+
+    if actualitzat:
+        with open(CSV_FILE, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=columnes)
+            writer.writeheader()
+            writer.writerows(files)
+
+    return files
 
 
-def evaluate_asset(name: str, ticker: str, is_crypto: bool, thermo_state: str) -> dict | None:
-    if is_crypto and thermo_state == "MIXED":
+def desar_nova_operacio(nova_fila: dict):
+    columnes = [
+        "Data_Hora", "Actiu", "Direccio", "Entrada", "Marge_Min",
+        "Marge_Max", "Stop_Loss", "Target_1_17", "Estat"
+    ]
+    existeix = os.path.exists(CSV_FILE)
+    with open(CSV_FILE, "a", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=columnes)
+        if not existeix:
+            writer.writeheader()
+        writer.writerow(nova_fila)
+
+
+def analitzar_actiu(nom: str, info: dict, estat_cripto: str) -> dict | None:
+    if info["tipus"] == "CRIPTO" and estat_cripto == "BLOCK":
         return None
 
-    df1h = fetch_df(ticker, period="30d", interval="1h")
-    if df1h is None or len(df1h) < 30:
+    df4h = descarregar_dades(info["ticker"], "4h", "30d")
+    df1h = descarregar_dades(info["ticker"], "1h", "15d")
+    df15m = descarregar_dades(info["ticker"], "15m", "5d")
+
+    if df4h is None or df1h is None or df15m is None or len(df15m) < 3:
         return None
 
-    df4h = df1h.resample("4h").agg({
-        "Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"
-    }).dropna()
-    if len(df4h) < 25:
-        return None
-    df4h = compute_indicators(df4h)
+    u4 = df4h.iloc[-1]
+    u1 = df1h.iloc[-1]
+    # Última espelma tancada de 15m (-2) i l'anterior (-3)
+    c15 = df15m.iloc[-2]
+    p15 = df15m.iloc[-3]
 
-    df15 = fetch_df(ticker, period="5d", interval="15m")
-    if df15 is None or len(df15) < 30:
-        return None
-
-    last4 = df4h.iloc[-1]
-    last1 = df1h.iloc[-1]
-    # Espelma tancada de 15m (-2) i preu actual (-1)
-    closed15 = df15.iloc[-2]
-    current_price = float(df15["Close"].iloc[-1])
-
-    # Filtre ADX > 20 en 1h
-    if pd.isna(last1["ADX"]) or last1["ADX"] <= 20:
+    # Filtre 1: Força de tendència ADX > 20 en 1h
+    if pd.isna(u1["ADX"]) or float(u1["ADX"]) <= 20:
         return None
 
-    # Filtre de volum en espelma tancada de 15m (si el ticker reporta volum > 0)
-    if closed15["VOL_SMA20"] > 0 and closed15["Volume"] < closed15["VOL_SMA20"]:
+    # Filtre 2: Volum en espelma tancada de 15m > mitjana(20) (si hi ha volum reportat)
+    vol_actual = float(c15["Volume"]) if "Volume" in c15 and not pd.isna(c15["Volume"]) else 0.0
+    vol_ma = float(c15["VOL_MA20"]) if "VOL_MA20" in c15 and not pd.isna(c15["VOL_MA20"]) else 0.0
+    if vol_ma > 0 and vol_actual <= vol_ma:
         return None
 
-    # Avaluació LONG
-    bull_4h = (last4["Close"] > last4["BB_MID"]) and (last4["Close"] > last4["PSAR"])
-    bull_1h = (last1["Close"] > last1["BB_MID"]) and (last1["Close"] > last1["PSAR"])
-    bull_15m = (
-        (closed15["Close"] > closed15["BB_MID"])
-        and (closed15["Close"] > closed15["PSAR"])
-        and (closed15["STOCH_K"] < 45)
-        and (closed15["STOCH_K"] > closed15["STOCH_D"])
+    preu_actual = float(df15m["Close"].iloc[-1])
+    direccio = None
+
+    # Comprovació LONG
+    cond_4h_long = u4["Close"] > u4["BB_MID"] and u4["Close"] > u4["PSAR"]
+    cond_1h_long = u1["Close"] > u1["BB_MID"] and u1["Close"] > u1["PSAR"]
+    gir_15m_long = (
+        c15["Close"] > c15["BB_MID"]
+        and c15["Close"] > c15["PSAR"]
+        and (p15["Close"] <= p15["BB_MID"] or p15["Close"] <= p15["PSAR"])
+        and float(c15["STOCH_K"]) < 40
     )
+    if cond_4h_long and cond_1h_long and gir_15m_long:
+        if info["tipus"] == "FUTUR" or estat_cripto == "BULL":
+            direccio = "LONG"
 
-    if bull_4h and bull_1h and bull_15m:
-        if is_crypto and thermo_state != "BULL":
-            return None
-        sl_candidate = min(float(df1h["PSAR"].iloc[-1]), float(df1h["Low"].iloc[-3:].min()))
-        dist_pct = (current_price - sl_candidate) / current_price
-        if dist_pct < 0.0035:
-            sl_candidate = current_price * (1 - 0.0045)
-            dist_pct = 0.0045
-        if dist_pct > 0.020:
-            return None
-        tp = current_price + (current_price - sl_candidate) * 1.7
-        return {
-            "actiu": name,
-            "direccio": "LONG",
-            "entrada": current_price,
-            "marge_min": current_price * (1 - 0.0015),
-            "marge_max": current_price * (1 + 0.0015),
-            "sl": sl_candidate,
-            "tp": tp,
-        }
-
-    # Avaluació SHORT
-    bear_4h = (last4["Close"] < last4["BB_MID"]) and (last4["Close"] < last4["PSAR"])
-    bear_1h = (last1["Close"] < last1["BB_MID"]) and (last1["Close"] < last1["PSAR"])
-    bear_15m = (
-        (closed15["Close"] < closed15["BB_MID"])
-        and (closed15["Close"] < closed15["PSAR"])
-        and (closed15["STOCH_K"] > 55)
-        and (closed15["STOCH_K"] < closed15["STOCH_D"])
+    # Comprovació SHORT
+    cond_4h_short = u4["Close"] < u4["BB_MID"] and u4["Close"] < u4["PSAR"]
+    cond_1h_short = u1["Close"] < u1["BB_MID"] and u1["Close"] < u1["PSAR"]
+    gir_15m_short = (
+        c15["Close"] < c15["BB_MID"]
+        and c15["Close"] < c15["PSAR"]
+        and (p15["Close"] >= p15["BB_MID"] or p15["Close"] >= p15["PSAR"])
+        and float(c15["STOCH_K"]) > 60
     )
+    if cond_4h_short and cond_1h_short and gir_15m_short:
+        if info["tipus"] == "FUTUR" or estat_cripto == "BEAR":
+            direccio = "SHORT"
 
-    if bear_4h and bear_1h and bear_15m:
-        if is_crypto and thermo_state != "BEAR":
-            return None
-        sl_candidate = max(float(df1h["PSAR"].iloc[-1]), float(df1h["High"].iloc[-3:].max()))
-        dist_pct = (sl_candidate - current_price) / current_price
-        if dist_pct < 0.0035:
-            sl_candidate = current_price * (1 + 0.0045)
-            dist_pct = 0.0045
-        if dist_pct > 0.020:
-            return None
-        tp = current_price - (sl_candidate - current_price) * 1.7
-        return {
-            "actiu": name,
-            "direccio": "SHORT",
-            "entrada": current_price,
-            "marge_min": current_price * (1 - 0.0015),
-            "marge_max": current_price * (1 + 0.0015),
-            "sl": sl_candidate,
-            "tp": tp,
-        }
+    if not direccio:
+        return None
 
-    return None
+    # Càlcul SL estructural d'1h (acotat entre 0,35 % i 2,0 %) i Target 1:1,7
+    if direccio == "LONG":
+        sl_estructural = float(df1h["Low"].iloc[-6:].min())
+        dist = preu_actual - sl_estructural
+        dist_min = preu_actual * 0.0035
+        dist_max = preu_actual * 0.0200
+        dist = max(dist_min, min(dist, dist_max))
+        sl = preu_actual - dist
+        target = preu_actual + (dist * 1.7)
+    else:
+        sl_estructural = float(df1h["High"].iloc[-6:].max())
+        dist = sl_estructural - preu_actual
+        dist_min = preu_actual * 0.0035
+        dist_max = preu_actual * 0.0200
+        dist = max(dist_min, min(dist, dist_max))
+        sl = preu_actual + dist
+        target = preu_actual - (dist * 1.7)
 
+    marge_min = preu_actual * 0.9985
+    marge_max = preu_actual * 1.0015
+    decimals = 4 if preu_actual < 10 else 2
 
-def fmt_price(val: float) -> str:
-    if val >= 1000:
-        return f"{val:.2f}"
-    if val >= 10:
-        return f"{val:.3f}"
-    return f"{val:.4f}"
+    return {
+        "actiu": nom,
+        "direccio": direccio,
+        "valor_max": info["valor_max"],
+        "entrada": round(preu_actual, decimals),
+        "marge_min": round(marge_min, decimals),
+        "marge_max": round(marge_max, decimals),
+        "sl": round(sl, decimals),
+        "target": round(target, decimals),
+    }
 
 
 def main():
-    now = datetime.datetime.now(TZ)
-    hora_str = now.strftime("%H:%M")
-    data_hora_str = now.strftime("%Y-%m-%d %H:%M")
+    ara = datetime.now(TZ_MADRID)
+    hora_str = ara.strftime("%H:%M")
 
-    all_assets = {**CRYPTOS, **FUTURES}
-    rows = load_csv_rows()
-    rows = audit_open_operations(rows, all_assets)
-    save_csv_rows(rows)
+    # 1. Actualitzar auditoria de operacions.csv sempre
+    historial = gestionar_csv_auditoria(ara)
 
-    locked, session_msg = is_market_locked(now)
-    if locked:
-        print(f"[{hora_str}] Fora d'horari operatiu: {session_msg}")
+    # 2. Comprovar horari operatiu
+    obert, desc_sessio = es_horari_operatiu(ara)
+    if not obert:
+        print(f"[{hora_str}] Fora d'horari operatiu: {desc_sessio}")
         return
 
-    thermo_state, bulls, bears = get_crypto_thermometer()
-    vix_val, vix_label = get_vix_status()
+    # 3. Termòmetre Cripto i VIX
+    estat_cripto, text_cripto = avaluar_termometre_cripto()
+    text_vix = obtenir_estat_vix()
 
-    signals = []
-    # Respectem màxim 2 operacions obertes simultàniament
-    open_count = sum(1 for r in rows if r.get("Estat") == "OBERTA")
+    # 4. Control d'operacions obertes i cooldown de 2h
+    obertes = [f for f in historial if f.get("Estat") == "OBERTA"]
+    actius_oberts = {f["Actiu"] for f in obertes}
 
-    for name, ticker in all_assets.items():
-        if open_count + len(signals) >= 2:
-            break
-        if has_recent_or_open_signal(rows, name, now):
-            continue
-        is_crypto = name in CRYPTOS
-        sig = evaluate_asset(name, ticker, is_crypto, thermo_state)
-        if sig:
-            signals.append(sig)
-            rows.append({
-                "Data_Hora": data_hora_str,
-                "Actiu": sig["actiu"],
-                "Direccio": sig["direccio"],
-                "Entrada": fmt_price(sig["entrada"]),
-                "Marge_Min": fmt_price(sig["marge_min"]),
-                "Marge_Max": fmt_price(sig["marge_max"]),
-                "Stop_Loss": fmt_price(sig["sl"]),
-                "Target_1_17": fmt_price(sig["tp"]),
-                "Estat": "OBERTA",
-            })
+    senyals_nous = []
+    if len(obertes) < 2:
+        for nom, info in ACTIUS.items():
+            if len(obertes) + len(senyals_nous) >= 2:
+                break
+            if nom in actius_oberts:
+                continue
 
-    if signals:
-        save_csv_rows(rows)
-        for s in signals:
-            is_long = s["direccio"] == "LONG"
-            emoji = "🟢" if is_long else "🔴"
-            ordre_txt = "ORDEN DE COMPRA IMMEDIATA" if is_long else "ORDEN DE VENTA IMMEDIATA"
-            val_max = "15.000 $ – 25.000 $" if s["actiu"] in MAJORS_AND_FUTURES else "10.000 $ – 15.000 $"
-            msg = (
-                f"{emoji} <b>ACTIVA {s['direccio']} — {s['actiu']} ({hora_str} h)</b>
-"
-                f"• <b>Tipus d'ordre:</b> {ordre_txt}
-"
-                f"• <b>Valor màxim:</b> {val_max} (Risc màx. 350 $ – 500 $)
-"
-                f"• <b>Precio orientatiu:</b> {fmt_price(s['entrada'])}
-"
-                f"• <b>Marge vàlid (±0,15 %):</b> {fmt_price(s['marge_min'])} – {fmt_price(s['marge_max'])}
-"
-                f"• <b>Orden de stop:</b> {fmt_price(s['sl'])}
-"
-                f"• <b>Orden de target:</b> {fmt_price(s['tp'])} (1:1,7)
-"
-                f"<i>(Valida la captura d'1m abans d'executar a Quantfury)</i>"
+            # Cooldown de 2 hores per actiu
+            en_cooldown = False
+            for f in historial:
+                if f.get("Actiu") == nom:
+                    try:
+                        dt_prev = TZ_MADRID.localize(datetime.strptime(f["Data_Hora"], "%Y-%m-%d %H:%M"))
+                        if ara - dt_prev < timedelta(hours=2):
+                            en_cooldown = True
+                            break
+                    except Exception:
+                        pass
+            if en_cooldown:
+                continue
+
+            res = analitzar_actiu(nom, info, estat_cripto)
+            if res:
+                senyals_nous.append(res)
+                desar_nova_operacio({
+                    "Data_Hora": ara.strftime("%Y-%m-%d %H:%M"),
+                    "Actiu": res["actiu"],
+                    "Direccio": res["direccio"],
+                    "Entrada": res["entrada"],
+                    "Marge_Min": res["marge_min"],
+                    "Marge_Max": res["marge_max"],
+                    "Stop_Loss": res["sl"],
+                    "Target_1_17": res["target"],
+                    "Estat": "OBERTA",
+                })
+
+    # 5. Enviar missatges a Telegram
+    if senyals_nous:
+        for s in senyals_nous:
+            icona = "🟢" if s["direccio"] == "LONG" else "🔴"
+            tipus_ordre = "COMPRA IMMEDIATA (Mercat)" if s["direccio"] == "LONG" else "VENTA IMMEDIATA (Mercat)"
+            msg_senyal = (
+                f"{icona} <b>ACTIVA {s['direccio']} — {s['actiu']} ({hora_str} h)</b>\n"
+                f"• <b>Tipus d'ordre:</b> {tipus_ordre}\n"
+                f"• <b>Valor màxim:</b> {s['valor_max']} (Risc màx. 350 $ – 500 $)\n"
+                f"• <b>Precio orientatiu:</b> {s['entrada']}\n"
+                f"• <b>Marge vàlid (±0,15 %):</b> {s['marge_min']} – {s['marge_max']}\n"
+                f"• <b>Orden de stop:</b> {s['sl']}\n"
+                f"• <b>Orden de target:</b> {s['target']} (1:1,7)\n"
+                f"⚠️ <i>Valida l'espelma d'1m abans d'entrar.</i>"
             )
-            send_telegram(msg)
+            enviar_telegram(msg_senyal)
     else:
-        heartbeat = (
-            f"✅ <b>Vigilant Actiu ({hora_str} h)</b>
-"
-            f"• <b>Sessió:</b> {session_msg}
-"
-            f"• <b>Termòmetre Cripto (4h):</b> {thermo_state} (🟢 {bulls}/6 | 🔴 {bears}/6)
-"
-            f"• <b>Índex Por VIX (VXZ6):</b> {vix_val:.2f} ({vix_label})
-"
-            f"• <b>Operacions obertes al registre:</b> {open_count}/2
-"
+        msg_batec = (
+            f"✅ <b>Vigilant Actiu ({hora_str} h)</b>\n"
+            f"• <b>Sessió:</b> {desc_sessio}\n"
+            f"• <b>Termòmetre Cripto (4h):</b> {text_cripto}\n"
+            f"• <b>Índex Por VIX (VXZ6):</b> {text_vix}\n"
+            f"• <b>Operacions obertes:</b> {len(obertes)}/2\n"
             f"• <b>Escàner:</b> Cap entrada confirmada"
         )
-        send_telegram(heartbeat)
+        enviar_telegram(msg_batec)
 
 
 if __name__ == "__main__":
