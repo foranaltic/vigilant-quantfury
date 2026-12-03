@@ -519,7 +519,6 @@ def main():
                 })
                 if len(signals) >= slots_available:
                     break
-
     if signals:
         save_csv_rows(rows)
         for s in signals:
@@ -530,7 +529,7 @@ def main():
                 header = f"🔴 <b>ACTIVA SHORT — {s['actiu']} ({hora_str} h)</b>"
                 ordre = "VENTA IMMEDIATA (Mercat)"
 
-           msg = (
+            msg = (
                 f"{header}\n"
                 f"• <b>Tipus d'ordre:</b> {ordre}\n"
                 f"• <b>Valor màxim:</b> {s['max_val']} (Risc màx. 350 $ – 500 $)\n"
@@ -545,14 +544,10 @@ def main():
     else:
         estat_pos = f"{len(open_trades)}/2 obertes" if open_trades else "Cap entrada confirmada"
         msg = (
-            f"✅ <b>Vigilant Actiu ({hora_str} h)</b>
-"
-            f"• <b>Sessió:</b> Mercat obert (Cripto + Futurs)
-"
-            f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}
-"
-            f"• <b>Índex Por VIX (VXZ6):</b> {vix_text}
-"
+            f"✅ <b>Vigilant Actiu ({hora_str} h)</b>\n"
+            f"• <b>Sessió:</b> Mercat obert (Cripto + Futurs)\n"
+            f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}\n"
+            f"• <b>Índex Por VIX (VXZ6):</b> {vix_text}\n"
             f"• <b>Escàner:</b> {estat_pos}"
         )
         send_telegram(msg)
