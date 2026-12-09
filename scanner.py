@@ -558,7 +558,7 @@ def main():
                 ordre = "VENTA IMMEDIATA (Mercat)"
 
             msg = (
-                f"{header}
+                f"{header}\n"
 "
                 f"• <b>Tipus d'ordre:</b> {ordre}
 "
