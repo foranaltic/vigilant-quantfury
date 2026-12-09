@@ -546,7 +546,6 @@ def main():
                 open_assets.add(name)
                 if len(open_assets) >= 2:
                     break
-
     if signals:
         save_csv_rows(rows)
         for s in signals:
@@ -577,17 +576,13 @@ def main():
             sessio_txt = "Mercat obert (Cripto + Forex + Futurs)"
 
         estat_pos = f"{len(open_trades)}/2 obertes" if open_trades else "Cap entrada confirmada"
-        msg = (
-            f"✅ <b>Vigilant Actiu ({hora_str} h)</b>
-"
-            f"• <b>Sessió:</b> {sessio_txt}
-"
-            f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}
-"
-            f"• <b>Índex Por VIX (VXZ6):</b> {vix_text}
-"
-            f"• <b>Escàner (37 actius):</b> {estat_pos}"
-        )
+        msg = chr(10).join([
+            f"✅ <b>Vigilant Actiu ({hora_str} h)</b>",
+            f"• <b>Sessió:</b> {sessio_txt}",
+            f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}",
+            f"• <b>Índex Por VIX (VXZ6):</b> {vix_text}",
+            f"• <b>Escàner (37 actius):</b> {estat_pos}",
+        ])
         send_telegram(msg)
 
 
