@@ -1,72 +1,111 @@
+#!/usr/bin/env python3
 """
-PROTOCOL MESTRE v3.6 — QUANTFURY INTRADIA & SWING CURT (24H)
-Font única de veritat: github.com/foranaltic/vigilant-quantfury/blob/main/scanner.py
+================================================================================
+PROTOCOL MESTRE v3.8 — FONT ÚNICA DE VERITAT (foranaltic/vigilant-quantfury)
+================================================================================
+1. UNIVERS D'ACTIUS (37 actius sense accions borsàries):
+   - 20 Criptomonedes 24/7: BTC, ETH, SOL, XRP, BCH, LTC, DOT, ZEC, HYPE, NEAR,
+     ADA, AVAX, LINK, SUI, UNI, DOGE, ATOM, APT, ARB, OP.
+   - 7 Divises Forex 24/5: EUR/USD, GBP/USD, USD/JPY, AUD/USD, USD/CAD,
+     EUR/JPY, GBP/JPY.
+   - 10 Futurs Continus 23/5: Or (GC=F), Plata (SI=F), Coure (HG=F),
+     Petroli WTI (CL=F), Petroli Brent (BZ=F), Gas Natural (NG=F),
+     S&P 500 (ES=F), Nasdaq 100 (NQ=F), Dow Jones (YM=F), VIX (VXZ6 / ^VIX).
 
-REGLES VIGENTS:
-- Univers: 9 Criptomonedes (24/7) + 10 Futurs Continus (Or, Plata, Coure, WTI, Brent, Gas Natural, S&P 500, Nasdaq 100, Dow Jones, VIX).
-- Horaris (CET / Madrid):
-  * Candau nocturn: 22:30 h - 09:00 h (només audita posicions obertes, no envia missatges ni obre entrades).
-  * Quarantena EUA: 13:45 h - 15:45 h (només audita posicions obertes, no envia missatges ni obre entrades).
-- Termòmetre Cripto (4h): BTC, ETH, XRP, BCH, LTC, DOT.
-  * ALCISTA: BTC + ETH per sobre mitjana BB + >= 4/6 en verd.
-  * BAIXISTA: BTC + ETH per sota mitjana BB + >= 4/6 en vermell.
-  * SENSE TENDÈNCIA (Cripto BLOQUEJAT): Si no coincideixen -> bloqueja criptos, però permet futurs.
-- Filtres d'Eficiència (v3.6):
-  1. Força de tendència: ADX (14) > 20 en 1h (tant criptos com futurs).
-  2. Confirmació 15m (espelma tancada):
-     - Bollinger (20, 2) + Parabolic SAR (0.02, 0.02, 0.2) girat en les últimes 2 espelmes de 15m.
-     - Stoch RSI (14, 14, 3, 3): < 55 per a LONG | > 45 per a SHORT.
-     - Volum > mitjana(20): aplicat únicament a Cripto (evita bloqueig per dades de volum buides en futurs).
-  3. Execució immediata: Marge vàlid +-0,15 % sobre preu actual.
-  4. Gestió de risc: SL estructural d'1h (0,35 % - 2,0 %), Target 1:1,7, màxim 2 operacions obertes simultàniament i cooldown de 2h per actiu.
+2. HORARIS I PROTECCIÓ AUTOMÀTICA (Hora Espanya / CET):
+   - Candau nocturn global: 22:30 h – 09:00 h (prohibit obrir ordres).
+   - Quarantena obertura EUA: 13:45 h – 15:45 h (prohibit obrir ordres).
+   - Tall de seguretat Futurs/Forex (evita quedar atrapat en pausa diària o cap
+     de setmana):
+       * Dilluns a dijous: No obre futurs després de les 21:00 h CET.
+       * Divendres: No obre futurs ni Forex després de les 19:30 h CET.
+       * Cap de setmana: Només escaneja les 20 Criptomonedes 24/7.
+
+3. FILTRES D'EFICIÈNCIA BLINDATS (Millora v3.8):
+   - Termòmetre Cripto (4h): BTC + ETH alineats + mínim 4/6 del bloc principal
+     (BTC, ETH, XRP, BCH, LTC, DOT). Si no -> SENSE TENDÈNCIA (Cripto BLOQUEJAT).
+   - Criptomonedes: ADX(14) > 22 en 1h + Volum 15m > mitjana(20).
+   - Forex: ADX(14) > 22 en 1h.
+   - Futurs (Matèries primeres i Índexs): Filtre endurit ADX(14) > 26 en 1h +
+     Alineació estricta d'espelma 4h i 1h + Marge d'SL entre 0,40 % i 2,0 % per
+     evitar entrades en rangs laterals com l'Or/Plata anteriors.
+   - Execució immediata (15m): Espelma tancada, preu sobre/sota mitjana
+     Bollinger (20,2), gir Parabolic SAR (0.02, 0.02, 0.2) en últimes 2 espelmes,
+     Stoch RSI (14,14,3,3) < 55 (LONG) o > 45 (SHORT), marge vàlid ±0,15 %.
+
+4. GESTIÓ DE RISC I AUDITORIA:
+   - Màxim 2 operacions obertes simultànies + Cooldown 2h per actiu.
+   - Ràtio Target 1:1,7 | SL estructural 1h (0,35 % – 2,0 %).
+   - Registre i tancament automàtic a operacions.csv.
+================================================================================
 """
 
-import os
 import csv
+import os
 from datetime import datetime, timedelta
-import pytz
+from zoneinfo import ZoneInfo
+import numpy as np
+import pandas as pd
 import requests
 import yfinance as yf
-import pandas as pd
-import numpy as np
 
-# --- CONFIGURACIÓ TELEGRAM I ARXIUS ---
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "7027082388")
+TZ = ZoneInfo("Europe/Madrid")
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 CSV_FILE = "operacions.csv"
-TZ_MADRID = pytz.timezone("Europe/Madrid")
 
-# --- UNIVERS D'ACTIUS 24H ---
-ASSETS = [
-    # Criptomonedes 24/7
-    {"name": "BTC/USD", "ticker": "BTC-USD", "type": "CRYPTO", "max_val": "15.000 $ – 25.000 $"},
-    {"name": "ETH/USD", "ticker": "ETH-USD", "type": "CRYPTO", "max_val": "15.000 $ – 25.000 $"},
-    {"name": "SOL/USD", "ticker": "SOL-USD", "type": "CRYPTO", "max_val": "10.000 $ – 15.000 $"},
-    {"name": "XRP/USD", "ticker": "XRP-USD", "type": "CRYPTO", "max_val": "10.000 $ – 15.000 $"},
-    {"name": "BCH/USD", "ticker": "BCH-USD", "type": "CRYPTO", "max_val": "10.000 $ – 15.000 $"},
-    {"name": "LTC/USD", "ticker": "LTC-USD", "type": "CRYPTO", "max_val": "10.000 $ – 15.000 $"},
-    {"name": "DOT/USD", "ticker": "DOT-USD", "type": "CRYPTO", "max_val": "10.000 $ – 15.000 $"},
-    {"name": "ZEC/USD", "ticker": "ZEC-USD", "type": "CRYPTO", "max_val": "10.000 $ – 15.000 $"},
-    {"name": "HYPE/USD", "ticker": "HYPE32196-USD", "type": "CRYPTO", "max_val": "10.000 $ – 15.000 $"},
-    # Futurs Continus (Metalls, Energia, Índexs i Volatilitat)
-    {"name": "OR (GC=F)", "ticker": "GC=F", "type": "FUTURE", "max_val": "15.000 $ – 25.000 $"},
-    {"name": "PLATA (SI=F)", "ticker": "SI=F", "type": "FUTURE", "max_val": "15.000 $ – 25.000 $"},
-    {"name": "COURE (HG=F)", "ticker": "HG=F", "type": "FUTURE", "max_val": "15.000 $ – 25.000 $"},
-    {"name": "PETROLI WTI (CL=F)", "ticker": "CL=F", "type": "FUTURE", "max_val": "15.000 $ – 25.000 $"},
-    {"name": "PETROLI BRENT (BZ=F)", "ticker": "BZ=F", "type": "FUTURE", "max_val": "15.000 $ – 25.000 $"},
-    {"name": "GAS NATURAL (NG=F)", "ticker": "NG=F", "type": "FUTURE", "max_val": "10.000 $ – 15.000 $"},
-    {"name": "S&P 500 (ES=F)", "ticker": "ES=F", "type": "FUTURE", "max_val": "15.000 $ – 25.000 $"},
-    {"name": "NASDAQ 100 (NQ=F)", "ticker": "NQ=F", "type": "FUTURE", "max_val": "15.000 $ – 25.000 $"},
-    {"name": "DOW JONES (YM=F)", "ticker": "YM=F", "type": "FUTURE", "max_val": "15.000 $ – 25.000 $"},
-    {"name": "VIX (VXZ6)", "ticker": "^VIX", "type": "FUTURE", "max_val": "10.000 $ – 15.000 $"},
+CRYPTO_ASSETS = [
+    ("BTC/USD", "BTC-USD", "15.000 $ – 25.000 $"),
+    ("ETH/USD", "ETH-USD", "15.000 $ – 25.000 $"),
+    ("SOL/USD", "SOL-USD", "10.000 $ – 15.000 $"),
+    ("XRP/USD", "XRP-USD", "10.000 $ – 15.000 $"),
+    ("BCH/USD", "BCH-USD", "10.000 $ – 15.000 $"),
+    ("LTC/USD", "LTC-USD", "10.000 $ – 15.000 $"),
+    ("DOT/USD", "DOT-USD", "10.000 $ – 15.000 $"),
+    ("ZEC/USD", "ZEC-USD", "10.000 $ – 15.000 $"),
+    ("HYPE/USD", "HYPE32196-USD", "10.000 $ – 15.000 $"),
+    ("NEAR/USD", "NEAR-USD", "10.000 $ – 15.000 $"),
+    ("ADA/USD", "ADA-USD", "10.000 $ – 15.000 $"),
+    ("AVAX/USD", "AVAX-USD", "10.000 $ – 15.000 $"),
+    ("LINK/USD", "LINK-USD", "10.000 $ – 15.000 $"),
+    ("SUI/USD", "SUI20947-USD", "10.000 $ – 15.000 $"),
+    ("UNI/USD", "UNI7083-USD", "10.000 $ – 15.000 $"),
+    ("DOGE/USD", "DOGE-USD", "10.000 $ – 15.000 $"),
+    ("ATOM/USD", "ATOM-USD", "10.000 $ – 15.000 $"),
+    ("APT/USD", "APT21794-USD", "10.000 $ – 15.000 $"),
+    ("ARB/USD", "ARB11841-USD", "10.000 $ – 15.000 $"),
+    ("OP/USD", "OP-USD", "10.000 $ – 15.000 $"),
 ]
 
-THERMOMETER_TICKERS = ["BTC-USD", "ETH-USD", "XRP-USD", "BCH-USD", "LTC-USD", "DOT-USD"]
+FOREX_ASSETS = [
+    ("EUR/USD", "EURUSD=X", "15.000 $ – 25.000 $"),
+    ("GBP/USD", "GBPUSD=X", "15.000 $ – 25.000 $"),
+    ("USD/JPY", "USDJPY=X", "15.000 $ – 25.000 $"),
+    ("AUD/USD", "AUDUSD=X", "15.000 $ – 25.000 $"),
+    ("USD/CAD", "USDCAD=X", "15.000 $ – 25.000 $"),
+    ("EUR/JPY", "EURJPY=X", "15.000 $ – 25.000 $"),
+    ("GBP/JPY", "GBPJPY=X", "15.000 $ – 25.000 $"),
+]
+
+FUTURES_ASSETS = [
+    ("OR (GC=F)", "GC=F", "15.000 $ – 25.000 $"),
+    ("PLATA (SI=F)", "SI=F", "15.000 $ – 25.000 $"),
+    ("COURE (HG=F)", "HG=F", "15.000 $ – 25.000 $"),
+    ("PETROLI WTI (CL=F)", "CL=F", "15.000 $ – 25.000 $"),
+    ("PETROLI BRENT (BZ=F)", "BZ=F", "15.000 $ – 25.000 $"),
+    ("GAS NATURAL (NG=F)", "NG=F", "10.000 $ – 15.000 $"),
+    ("S&P 500 (ES=F)", "ES=F", "15.000 $ – 25.000 $"),
+    ("NASDAQ 100 (NQ=F)", "NQ=F", "15.000 $ – 25.000 $"),
+    ("DOW JONES (YM=F)", "YM=F", "15.000 $ – 25.000 $"),
+    ("VIX (VXZ6)", "^VIX", "10.000 $ – 15.000 $"),
+]
+
+THERMO_TICKERS = ["BTC-USD", "ETH-USD", "XRP-USD", "BCH-USD", "LTC-USD", "DOT-USD"]
 
 
-def send_telegram(text: str):
+def send_telegram(text: str) -> None:
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        print("Falten credencials de Telegram.")
+        print("Telegram no configurat:", text)
         return
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     payload = {
@@ -76,98 +115,9 @@ def send_telegram(text: str):
         "disable_web_page_preview": True,
     }
     try:
-        r = requests.post(url, json=payload, timeout=15)
-        r.raise_for_status()
+        requests.post(url, json=payload, timeout=15)
     except Exception as e:
-        print(f"Error enviant Telegram: {e}")
-
-
-# --- CÀLCUL D'INDICADORS TÈCNICS ---
-def compute_bollinger(df: pd.DataFrame, period: int = 20, std_dev: float = 2.0):
-    mid = df["Close"].rolling(window=period).mean()
-    std = df["Close"].rolling(window=period).std()
-    upper = mid + std_dev * std
-    lower = mid - std_dev * std
-    return mid, upper, lower
-
-
-def compute_stoch_rsi(df: pd.DataFrame, rsi_period: int = 14, stoch_period: int = 14, k_period: int = 3, d_period: int = 3):
-    delta = df["Close"].diff()
-    gain = delta.clip(lower=0).rolling(window=rsi_period).mean()
-    loss = (-delta.clip(upper=0)).rolling(window=rsi_period).mean()
-    rs = gain / loss.replace(0, np.nan)
-    rsi = 100 - (100 / (1 + rs))
-    min_rsi = rsi.rolling(window=stoch_period).min()
-    max_rsi = rsi.rolling(window=stoch_period).max()
-    stoch = ((rsi - min_rsi) / (max_rsi - min_rsi).replace(0, np.nan)) * 100
-    k = stoch.rolling(window=k_period).mean()
-    d = k.rolling(window=d_period).mean()
-    return k, d
-
-
-def compute_adx(df: pd.DataFrame, period: int = 14):
-    high = df["High"]
-    low = df["Low"]
-    close = df["Close"]
-    plus_dm = high.diff()
-    minus_dm = -low.diff()
-    plus_dm = plus_dm.where((plus_dm > minus_dm) & (plus_dm > 0), 0.0)
-    minus_dm = minus_dm.where((minus_dm > plus_dm) & (minus_dm > 0), 0.0)
-
-    tr1 = high - low
-    tr2 = (high - close.shift(1)).abs()
-    tr3 = (low - close.shift(1)).abs()
-    tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-
-    atr = tr.ewm(alpha=1 / period, adjust=False).mean()
-    plus_di = 100 * (plus_dm.ewm(alpha=1 / period, adjust=False).mean() / atr.replace(0, np.nan))
-    minus_di = 100 * (minus_dm.ewm(alpha=1 / period, adjust=False).mean() / atr.replace(0, np.nan))
-    dx = (abs(plus_di - minus_di) / (plus_di + minus_di).replace(0, np.nan)) * 100
-    adx = dx.ewm(alpha=1 / period, adjust=False).mean()
-    return adx
-
-
-def compute_parabolic_sar(df: pd.DataFrame, step: float = 0.02, max_step: float = 0.2):
-    high = df["High"].values
-    low = df["Low"].values
-    close = df["Close"].values
-    n = len(df)
-    sar = np.zeros(n)
-    trend = np.ones(n, dtype=int)  # 1 = alcista, -1 = baixista
-    af = step
-    ep = high[0]
-    sar[0] = low[0]
-
-    for i in range(1, n):
-        prev_sar = sar[i - 1]
-        if trend[i - 1] == 1:
-            sar[i] = prev_sar + af * (ep - prev_sar)
-            sar[i] = min(sar[i], low[i - 1], low[i - 2] if i >= 2 else low[i - 1])
-            if low[i] < sar[i]:
-                trend[i] = -1
-                sar[i] = ep
-                ep = low[i]
-                af = step
-            else:
-                trend[i] = 1
-                if high[i] > ep:
-                    ep = high[i]
-                    af = min(af + step, max_step)
-        else:
-            sar[i] = prev_sar + af * (ep - prev_sar)
-            sar[i] = max(sar[i], high[i - 1], high[i - 2] if i >= 2 else high[i - 1])
-            if high[i] > sar[i]:
-                trend[i] = 1
-                sar[i] = ep
-                ep = high[i]
-                af = step
-            else:
-                trend[i] = -1
-                if low[i] < ep:
-                    ep = low[i]
-                    af = min(af + step, max_step)
-
-    return pd.Series(sar, index=df.index), pd.Series(trend, index=df.index)
+        print("Error enviant Telegram:", e)
 
 
 def fetch_ohlcv(ticker: str, interval: str, period: str) -> pd.DataFrame:
@@ -177,33 +127,166 @@ def fetch_ohlcv(ticker: str, interval: str, period: str) -> pd.DataFrame:
             return pd.DataFrame()
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
-        df = df.dropna(subset=["Open", "High", "Low", "Close"])
+        df = df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Open", "High", "Low", "Close"])
         return df
     except Exception:
         return pd.DataFrame()
 
 
-# --- GESTIÓ I AUDITORIA DEL CSV ---
-def init_csv():
-    if not os.path.exists(CSV_FILE):
-        with open(CSV_FILE, mode="w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow([
-                "Data_Hora", "Actiu", "Direccio", "Entrada",
-                "Marge_Min", "Marge_Max", "Stop_Loss", "Target_1_17", "Estat"
-            ])
+def compute_bollinger(close: pd.Series, length: int = 20, mult: float = 2.0):
+    mid = close.rolling(length).mean()
+    std = close.rolling(length).std(ddof=0)
+    upper = mid + mult * std
+    lower = mid - mult * std
+    return mid, upper, lower
+
+
+def compute_psar(high: pd.Series, low: pd.Series, af_start: float = 0.02, af_step: float = 0.02, af_max: float = 0.2):
+    n = len(high)
+    if n < 5:
+        return pd.Series(dtype=float), pd.Series(dtype=int)
+    h = high.values
+    l = low.values
+    psar = np.zeros(n)
+    trend = np.ones(n, dtype=int)
+    af = af_start
+    ep = h[0]
+    psar[0] = l[0]
+
+    for i in range(1, n):
+        prev_psar = psar[i - 1]
+        if trend[i - 1] == 1:
+            curr_psar = prev_psar + af * (ep - prev_psar)
+            curr_psar = min(curr_psar, l[i - 1], l[i - 2] if i >= 2 else l[i - 1])
+            if l[i] < curr_psar:
+                trend[i] = -1
+                psar[i] = ep
+                ep = l[i]
+                af = af_start
+            else:
+                trend[i] = 1
+                psar[i] = curr_psar
+                if h[i] > ep:
+                    ep = h[i]
+                    af = min(af + af_step, af_max)
+        else:
+            curr_psar = prev_psar + af * (ep - prev_psar)
+            curr_psar = max(curr_psar, h[i - 1], h[i - 2] if i >= 2 else h[i - 1])
+            if h[i] > curr_psar:
+                trend[i] = 1
+                psar[i] = ep
+                ep = h[i]
+                af = af_start
+            else:
+                trend[i] = -1
+                psar[i] = curr_psar
+                if l[i] < ep:
+                    ep = l[i]
+                    af = min(af + af_step, af_max)
+
+    return pd.Series(psar, index=high.index), pd.Series(trend, index=high.index)
+
+
+def compute_stoch_rsi(close: pd.Series, rsi_len: int = 14, stoch_len: int = 14, smooth_k: int = 3):
+    delta = close.diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.ewm(alpha=1 / rsi_len, min_periods=rsi_len, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1 / rsi_len, min_periods=rsi_len, adjust=False).mean()
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    rsi = 100 - (100 / (1 + rs))
+    min_rsi = rsi.rolling(stoch_len).min()
+    max_rsi = rsi.rolling(stoch_len).max()
+    denom = (max_rsi - min_rsi).replace(0, np.nan)
+    stoch = 100 * (rsi - min_rsi) / denom
+    k = stoch.rolling(smooth_k).mean()
+    return k
+
+
+def compute_adx(high: pd.Series, low: pd.Series, close: pd.Series, length: int = 14) -> pd.Series:
+    up_move = high.diff()
+    down_move = -low.diff()
+    plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
+    minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
+    tr1 = high - low
+    tr2 = (high - close.shift(1)).abs()
+    tr3 = (low - close.shift(1)).abs()
+    tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+    atr = tr.ewm(alpha=1 / length, min_periods=length, adjust=False).mean()
+    plus_di = 100 * pd.Series(plus_dm, index=high.index).ewm(alpha=1 / length, min_periods=length, adjust=False).mean() / atr
+    minus_di = 100 * pd.Series(minus_dm, index=high.index).ewm(alpha=1 / length, min_periods=length, adjust=False).mean() / atr
+    dx = 100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)
+    adx = dx.ewm(alpha=1 / length, min_periods=length, adjust=False).mean()
+    return adx
+
+
+def get_crypto_thermometer():
+    states = {}
+    for tk in THERMO_TICKERS:
+        df4 = fetch_ohlcv(tk, "4h", "30d")
+        if len(df4) < 25:
+            states[tk] = 0
+            continue
+        mid, _, _ = compute_bollinger(df4["Close"])
+        last_c = float(df4["Close"].iloc[-1])
+        last_m = float(mid.iloc[-1])
+        states[tk] = 1 if last_c > last_m else -1
+
+    bull_count = sum(1 for v in states.values() if v == 1)
+    bear_count = sum(1 for v in states.values() if v == -1)
+    btc_state = states.get("BTC-USD", 0)
+    eth_state = states.get("ETH-USD", 0)
+
+    if btc_state == 1 and eth_state == 1 and bull_count >= 4:
+        return "LONG", "ALCISTA (Cripto ACTIU — només LONG)"
+    if btc_state == -1 and eth_state == -1 and bear_count >= 4:
+        return "SHORT", "BAIXISTA (Cripto ACTIU — només SHORT)"
+    if btc_state != eth_state:
+        return "NONE", "SENSE TENDÈNCIA (Cripto BLOQUEJAT — BTC i ETH no coincideixen)"
+    return "NONE", "SENSE TENDÈNCIA (Cripto BLOQUEJAT — mercat dividit)"
+
+
+def get_vix_status() -> str:
+    df = fetch_ohlcv("^VIX", "1h", "5d")
+    if df.empty:
+        return "N/D"
+    val = float(df["Close"].iloc[-1])
+    if val < 18:
+        label = "CALMA"
+    elif val < 25:
+        label = "INCERTESA"
+    else:
+        label = "POR ALTA"
+    return f"{val:.2f} ({label})"
+
+
+def format_price(val: float) -> str:
+    if val >= 1000:
+        return f"{val:.2f}"
+    if val >= 10:
+        return f"{val:.3f}"
+    return f"{val:.5f}"
 
 
 def load_csv_rows():
-    init_csv()
+    if not os.path.exists(CSV_FILE):
+        return []
     with open(CSV_FILE, mode="r", newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+        reader = csv.DictReader(f)
+        return list(reader)
 
 
 def save_csv_rows(rows):
     fieldnames = [
-        "Data_Hora", "Actiu", "Direccio", "Entrada",
-        "Marge_Min", "Marge_Max", "Stop_Loss", "Target_1_17", "Estat"
+        "Data_Hora",
+        "Actiu",
+        "Direccio",
+        "Entrada",
+        "Marge_Min",
+        "Marge_Max",
+        "Stop_Loss",
+        "Target_1_17",
+        "Estat",
     ]
     with open(CSV_FILE, mode="w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -211,8 +294,7 @@ def save_csv_rows(rows):
         writer.writerows(rows)
 
 
-def audit_open_trades(ticker_map: dict):
-    rows = load_csv_rows()
+def update_open_trades(rows, ticker_map):
     updated = False
     for row in rows:
         if row.get("Estat") != "OBERTA":
@@ -222,303 +304,249 @@ def audit_open_trades(ticker_map: dict):
         if not ticker:
             continue
         try:
-            dt_entry = TZ_MADRID.localize(datetime.strptime(row["Data_Hora"], "%Y-%m-%d %H:%M"))
+            entry_dt = datetime.strptime(row["Data_Hora"], "%Y-%m-%d %H:%M").replace(tzinfo=TZ)
             sl = float(row["Stop_Loss"])
             tp = float(row["Target_1_17"])
-            direction = row["Direccio"]
+            direccio = row["Direccio"]
         except Exception:
             continue
 
-        df_15m = fetch_ohlcv(ticker, "15m", "5d")
-        if df_15m.empty:
+        df15 = fetch_ohlcv(ticker, "15m", "5d")
+        if df15.empty:
             continue
-
-        if df_15m.index.tz is None:
-            df_15m.index = df_15m.index.tz_localize("UTC").tz_convert(TZ_MADRID)
+        idx = df15.index
+        if idx.tz is None:
+            df15.index = idx.tz_localize("UTC").tz_convert(TZ)
         else:
-            df_15m.index = df_15m.index.tz_convert(TZ_MADRID)
+            df15.index = idx.tz_convert(TZ)
 
-        after = df_15m[df_15m.index > dt_entry]
+        after = df15[df15.index > entry_dt]
         for _, candle in after.iterrows():
-            high = float(candle["High"])
-            low = float(candle["Low"])
-            if direction == "LONG":
-                if low <= sl:
+            hi = float(candle["High"])
+            lo = float(candle["Low"])
+            if direccio == "LONG":
+                if lo <= sl:
                     row["Estat"] = "NEGATIU (-1.0R)"
                     updated = True
                     break
-                if high >= tp:
+                if hi >= tp:
                     row["Estat"] = "POSITIU (+1.7R)"
                     updated = True
                     break
-            elif direction == "SHORT":
-                if high >= sl:
+            else:
+                if hi >= sl:
                     row["Estat"] = "NEGATIU (-1.0R)"
                     updated = True
                     break
-                if low <= tp:
+                if lo <= tp:
                     row["Estat"] = "POSITIU (+1.7R)"
                     updated = True
                     break
-
-    if updated:
-        save_csv_rows(rows)
-    return rows
+    return updated
 
 
-# --- TERMÒMETRE CRIPTO I VIX ---
-def check_crypto_thermometer():
-    bull_count = 0
-    bear_count = 0
-    btc_dir = 0
-    eth_dir = 0
-
-    for t in THERMOMETER_TICKERS:
-        df_4h = fetch_ohlcv(t, "1h", "15d")
-        if df_4h.empty or len(df_4h) < 40:
-            continue
-        df_4h = df_4h.resample("4h").agg({
-            "Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"
-        }).dropna()
-        if len(df_4h) < 22:
-            continue
-        mid, _, _ = compute_bollinger(df_4h, 20, 2.0)
-        close_now = float(df_4h["Close"].iloc[-1])
-        mid_now = float(mid.iloc[-1])
-
-        if close_now > mid_now:
-            bull_count += 1
-            if t == "BTC-USD":
-                btc_dir = 1
-            elif t == "ETH-USD":
-                eth_dir = 1
-        elif close_now < mid_now:
-            bear_count += 1
-            if t == "BTC-USD":
-                btc_dir = -1
-            elif t == "ETH-USD":
-                eth_dir = -1
-
-    if btc_dir == 1 and eth_dir == 1 and bull_count >= 4:
-        return "BULL", "ALCISTA (Cripto ACTIU — només LONG)"
-    elif btc_dir == -1 and eth_dir == -1 and bear_count >= 4:
-        return "BEAR", "BAIXISTA (Cripto ACTIU — només SHORT)"
-    else:
-        if btc_dir != eth_dir or btc_dir == 0:
-            motiu = "BTC i ETH no coincideixen"
-        else:
-            motiu = "mercat dividit"
-        return "MIXED", f"SENSE TENDÈNCIA (Cripto BLOQUEJAT — {motiu})"
-
-
-def check_vix_status():
-    df_vix = fetch_ohlcv("^VIX", "15m", "2d")
-    if df_vix.empty:
-        return "N/D"
-    val = float(df_vix["Close"].iloc[-1])
-    if val >= 25.0:
-        label = "POR ALTA"
-    elif val >= 18.0:
-        label = "INCERTESA"
-    else:
-        label = "CALMA"
-    return f"{val:.2f} ({label})"
-
-
-# --- ESCÀNER D'ENTRADA MULTI-TEMPORAL ---
-def evaluate_asset(asset: dict, crypto_bias: str):
-    if asset["type"] == "CRYPTO" and crypto_bias == "MIXED":
+def analyze_asset(name: str, ticker: str, max_val: str, asset_class: str, crypto_bias: str):
+    if asset_class == "CRYPTO" and crypto_bias == "NONE":
         return None
 
-    ticker = asset["ticker"]
-    df_1h = fetch_ohlcv(ticker, "1h", "30d")
-    df_15m = fetch_ohlcv(ticker, "15m", "5d")
+    df4 = fetch_ohlcv(ticker, "4h", "30d")
+    df1 = fetch_ohlcv(ticker, "1h", "14d")
+    df15 = fetch_ohlcv(ticker, "15m", "5d")
 
-    if df_1h.empty or len(df_1h) < 30 or df_15m.empty or len(df_15m) < 30:
+    if len(df4) < 25 or len(df1) < 30 or len(df15) < 30:
         return None
 
-    # Construcció de 4h a partir d'1h
-    df_4h = df_1h.resample("4h").agg({
-        "Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"
-    }).dropna()
-    if len(df_4h) < 22:
-        return None
+    # 1. Filtre 4h (Marea)
+    mid4, _, _ = compute_bollinger(df4["Close"])
+    _, psar4_tr = compute_psar(df4["High"], df4["Low"])
+    c4 = float(df4["Close"].iloc[-1])
+    m4 = float(mid4.iloc[-1])
+    t4 = int(psar4_tr.iloc[-1])
 
-    # 1. Context 4h (Bollinger + SAR)
-    mid_4h, _, _ = compute_bollinger(df_4h, 20, 2.0)
-    _, sar_trend_4h = compute_parabolic_sar(df_4h)
-    c_4h = float(df_4h["Close"].iloc[-1])
-    m_4h = float(mid_4h.iloc[-1])
-    t_4h = int(sar_trend_4h.iloc[-1])
-
-    dir_4h = None
-    if c_4h > m_4h and t_4h == 1:
-        dir_4h = "LONG"
-    elif c_4h < m_4h and t_4h == -1:
-        dir_4h = "SHORT"
+    if c4 > m4 and t4 == 1:
+        bias_4h = "LONG"
+    elif c4 < m4 and t4 == -1:
+        bias_4h = "SHORT"
     else:
         return None
 
-    if asset["type"] == "CRYPTO":
-        if dir_4h == "LONG" and crypto_bias != "BULL":
-            return None
-        if dir_4h == "SHORT" and crypto_bias != "BEAR":
-            return None
-
-    # 2. Context 1h (Bollinger + ADX > 20 + SL estructural)
-    mid_1h, _, _ = compute_bollinger(df_1h, 20, 2.0)
-    adx_1h = compute_adx(df_1h, 14)
-    c_1h = float(df_1h["Close"].iloc[-1])
-    m_1h = float(mid_1h.iloc[-1])
-    adx_now = float(adx_1h.iloc[-1])
-
-    if np.isnan(adx_now) or adx_now <= 20.0:
+    if asset_class == "CRYPTO" and bias_4h != crypto_bias:
         return None
 
-    if dir_4h == "LONG" and c_1h <= m_1h:
-        return None
-    if dir_4h == "SHORT" and c_1h >= m_1h:
-        return None
+    # 2. Filtre 1h (Força ADX + Estructura)
+    mid1, _, _ = compute_bollinger(df1["Close"])
+    _, psar1_tr = compute_psar(df1["High"], df1["Low"])
+    adx1 = compute_adx(df1["High"], df1["Low"], df1["Close"])
+    c1 = float(df1["Close"].iloc[-1])
+    m1 = float(mid1.iloc[-1])
+    t1 = int(psar1_tr.iloc[-1])
+    last_adx = float(adx1.iloc[-1]) if not np.isnan(adx1.iloc[-1]) else 0.0
 
-    # 3. Confirmació 15m (última espelma tancada: iloc[-2])
-    mid_15m, _, _ = compute_bollinger(df_15m, 20, 2.0)
-    _, sar_trend_15m = compute_parabolic_sar(df_15m)
-    k_15m, _ = compute_stoch_rsi(df_15m)
-
-    idx_closed = -2
-    c_15m = float(df_15m["Close"].iloc[idx_closed])
-    m_15m = float(mid_15m.iloc[idx_closed])
-    t_15m_now = int(sar_trend_15m.iloc[idx_closed])
-    t_15m_prev1 = int(sar_trend_15m.iloc[idx_closed - 1])
-    t_15m_prev2 = int(sar_trend_15m.iloc[idx_closed - 2])
-    stoch_15m = float(k_15m.iloc[idx_closed])
-
-    if np.isnan(stoch_15m):
+    # Futurs requereixen ADX > 26 (evita entrades en rang lateral com l'Or/Plata anteriors)
+    min_adx = 26.0 if asset_class == "FUTURES" else 22.0
+    if last_adx < min_adx:
         return None
 
-    # Filtre de volum només per a Cripto
-    if asset["type"] == "CRYPTO":
-        vol_now = float(df_15m["Volume"].iloc[idx_closed])
-        vol_avg = float(df_15m["Volume"].iloc[idx_closed - 20:idx_closed].mean())
+    if bias_4h == "LONG" and not (c1 > m1 and t1 == 1):
+        return None
+    if bias_4h == "SHORT" and not (c1 < m1 and t1 == -1):
+        return None
+
+    # 3. Filtre 15m (Espelma tancada + Bollinger + Gir SAR + Stoch RSI + Volum en cripto)
+    df15_closed = df15.iloc[:-1]
+    if len(df15_closed) < 25:
+        return None
+
+    mid15, _, _ = compute_bollinger(df15_closed["Close"])
+    _, psar15_tr = compute_psar(df15_closed["High"], df15_closed["Low"])
+    stoch15 = compute_stoch_rsi(df15_closed["Close"])
+
+    c15 = float(df15_closed["Close"].iloc[-1])
+    m15 = float(mid15.iloc[-1])
+    tr_now = int(psar15_tr.iloc[-1])
+    tr_prev1 = int(psar15_tr.iloc[-2])
+    tr_prev2 = int(psar15_tr.iloc[-3])
+    k15 = float(stoch15.iloc[-1]) if not np.isnan(stoch15.iloc[-1]) else 50.0
+
+    if asset_class == "CRYPTO":
+        vol_now = float(df15_closed["Volume"].iloc[-1])
+        vol_avg = float(df15_closed["Volume"].iloc[-21:-1].mean())
         if vol_avg > 0 and vol_now < vol_avg:
             return None
 
-    # Gir confirmat de SAR en les últimes 2 espelmes tancades + Stoch RSI ampliat (<55 / >45)
-    if dir_4h == "LONG":
-        sar_turned = (t_15m_now == 1) and (t_15m_prev1 == -1 or t_15m_prev2 == -1)
-        if not (c_15m > m_15m and sar_turned and stoch_15m < 55.0):
-            return None
-    else:
-        sar_turned = (t_15m_now == -1) and (t_15m_prev1 == 1 or t_15m_prev2 == 1)
-        if not (c_15m < m_15m and sar_turned and stoch_15m > 45.0):
-            return None
+    entry = float(df15["Close"].iloc[-1])
+    recent_1h = df1.iloc[-8:]
 
-    # Preu actual i càlcul de risc (SL estructural d'1h entre 0,35 % i 2,0 %)
-    entry = float(df_15m["Close"].iloc[-1])
-    recent_1h = df_1h.iloc[-6:]
-
-    if dir_4h == "LONG":
-        raw_sl = float(recent_1h["Low"].min())
-        risk_pct = (entry - raw_sl) / entry
-        if risk_pct < 0.0035:
-            sl = entry * (1 - 0.0035)
+    if bias_4h == "LONG":
+        sar_turned = (tr_now == 1) and (tr_prev1 == -1 or tr_prev2 == -1)
+        if not (c15 > m15 and sar_turned and k15 < 55):
+            return None
+        sl_raw = float(recent_1h["Low"].min())
+        risk_pct = (entry - sl_raw) / entry
+        min_sl_pct = 0.0040 if asset_class == "FUTURES" else 0.0035
+        if risk_pct < min_sl_pct:
+            sl = entry * (1 - min_sl_pct)
         elif risk_pct > 0.020:
-            sl = entry * (1 - 0.020)
+            return None
         else:
-            sl = raw_sl
+            sl = sl_raw
         risk = entry - sl
-        tp = entry + (1.7 * risk)
+        tp = entry + 1.7 * risk
     else:
-        raw_sl = float(recent_1h["High"].max())
-        risk_pct = (raw_sl - entry) / entry
-        if risk_pct < 0.0035:
-            sl = entry * (1 + 0.0035)
+        sar_turned = (tr_now == -1) and (tr_prev1 == 1 or tr_prev2 == 1)
+        if not (c15 < m15 and sar_turned and k15 > 45):
+            return None
+        sl_raw = float(recent_1h["High"].max())
+        risk_pct = (sl_raw - entry) / entry
+        min_sl_pct = 0.0040 if asset_class == "FUTURES" else 0.0035
+        if risk_pct < min_sl_pct:
+            sl = entry * (1 + min_sl_pct)
         elif risk_pct > 0.020:
-            sl = entry * (1 + 0.020)
+            return None
         else:
-            sl = raw_sl
+            sl = sl_raw
         risk = sl - entry
-        tp = entry - (1.7 * risk)
+        tp = entry - 1.7 * risk
 
-    marge_min = entry * (1 - 0.0015)
-    marge_max = entry * (1 + 0.0015)
+    marge_min = entry * 0.9985
+    marge_max = entry * 1.0015
 
-    decimals = 4 if entry < 10 else 2
     return {
-        "actiu": asset["name"],
-        "direccio": dir_4h,
-        "max_val": asset["max_val"],
-        "entry": round(entry, decimals),
-        "marge_min": round(marge_min, decimals),
-        "marge_max": round(marge_max, decimals),
-        "sl": round(sl, decimals),
-        "tp": round(tp, decimals),
+        "actiu": name,
+        "classe": asset_class,
+        "direccio": bias_4h,
+        "max_val": max_val,
+        "entry": format_price(entry),
+        "marge_min": format_price(marge_min),
+        "marge_max": format_price(marge_max),
+        "sl": format_price(sl),
+        "tp": format_price(tp),
+        "adx": round(last_adx, 1),
     }
 
 
-def is_blocked_time(now_madrid: datetime) -> bool:
-    t = now_madrid.time()
-    # Candau nocturn: 22:30 h - 09:00 h
-    if t >= datetime.strptime("22:30", "%H:%M").time() or t < datetime.strptime("09:00", "%H:%M").time():
-        return True
-    # Quarantena EUA: 13:45 h - 15:45 h
-    if datetime.strptime("13:45", "%H:%M").time() <= t < datetime.strptime("15:45", "%H:%M").time():
-        return True
-    return False
-
-
 def main():
-    now_madrid = datetime.now(TZ_MADRID)
-    hora_str = now_madrid.strftime("%H:%M")
-    data_hora_str = now_madrid.strftime("%Y-%m-%d %H:%M")
+    now = datetime.now(TZ)
+    hora_str = now.strftime("%H:%M")
+    weekday = now.weekday()  # 0=Dl ... 4=Dv, 5=Ds, 6=Dg
+    hm = now.hour * 60 + now.minute
 
-    ticker_map = {a["name"]: a["ticker"] for a in ASSETS}
-    rows = audit_open_trades(ticker_map)
-
-    # Respectar candaus horaris (no envia missatges fora d'hores operatives)
-    if is_blocked_time(now_madrid):
-        print(f"[{hora_str}] Fora d'horari operatiu (candau actiu). Auditoria CSV completada.")
+    # Candau nocturn (22:30 - 09:00)
+    if hm >= 22 * 60 + 30 or hm < 9 * 60:
+        print(f"[{hora_str}] Candau nocturn actiu.")
         return
+
+    # Quarantena obertura EUA (13:45 - 15:45)
+    if (13 * 60 + 45) <= hm < (15 * 60 + 45):
+        print(f"[{hora_str}] Quarantena EUA activa.")
+        return
+
+    all_assets = (
+        [(n, t, mv, "CRYPTO") for n, t, mv in CRYPTO_ASSETS]
+        + [(n, t, mv, "FOREX") for n, t, mv in FOREX_ASSETS]
+        + [(n, t, mv, "FUTURES") for n, t, mv in FUTURES_ASSETS]
+    )
+    ticker_map = {n: t for n, t, _, _ in all_assets}
+
+    rows = load_csv_rows()
+    csv_changed = update_open_trades(rows, ticker_map)
+    if csv_changed:
+        save_csv_rows(rows)
 
     open_trades = [r for r in rows if r.get("Estat") == "OBERTA"]
     open_assets = {r["Actiu"] for r in open_trades}
 
-    # Cooldown de 2 hores per actiu
     recent_assets = set()
     for r in rows:
         try:
-            dt_prev = TZ_MADRID.localize(datetime.strptime(r["Data_Hora"], "%Y-%m-%d %H:%M"))
-            if (now_madrid - dt_prev) < timedelta(hours=2):
+            dt_r = datetime.strptime(r["Data_Hora"], "%Y-%m-%d %H:%M").replace(tzinfo=TZ)
+            if (now - dt_r) < timedelta(hours=2):
                 recent_assets.add(r["Actiu"])
         except Exception:
             pass
 
-    crypto_bias, thermo_text = check_crypto_thermometer()
-    vix_text = check_vix_status()
+    crypto_bias, thermo_text = get_crypto_thermometer()
+    vix_text = get_vix_status()
+
+    # Filtre de sessió per evitar quedar atrapat en pauses diàries o cap de setmana
+    is_weekend = weekday >= 5
+    allow_forex = not is_weekend and not (weekday == 4 and hm >= 19 * 60 + 30)
+    allow_futures = (
+        not is_weekend
+        and (hm < 21 * 60)
+        and not (weekday == 4 and hm >= 19 * 60 + 30)
+    )
 
     signals = []
-    slots_available = max(0, 2 - len(open_trades))
-
-    if slots_available > 0:
-        for asset in ASSETS:
-            if asset["name"] in open_assets or asset["name"] in recent_assets:
+    if len(open_trades) < 2:
+        for name, ticker, max_val, asset_class in all_assets:
+            if name in open_assets or name in recent_assets:
                 continue
-            sig = evaluate_asset(asset, crypto_bias)
+            if asset_class == "FOREX" and not allow_forex:
+                continue
+            if asset_class == "FUTURES" and not allow_futures:
+                continue
+
+            sig = analyze_asset(name, ticker, max_val, asset_class, crypto_bias)
             if sig:
                 signals.append(sig)
-                rows.append({
-                    "Data_Hora": data_hora_str,
-                    "Actiu": sig["actiu"],
-                    "Direccio": sig["direccio"],
-                    "Entrada": sig["entry"],
-                    "Marge_Min": sig["marge_min"],
-                    "Marge_Max": sig["marge_max"],
-                    "Stop_Loss": sig["sl"],
-                    "Target_1_17": sig["tp"],
-                    "Estat": "OBERTA",
-                })
-                if len(signals) >= slots_available:
+                rows.append(
+                    {
+                        "Data_Hora": now.strftime("%Y-%m-%d %H:%M"),
+                        "Actiu": sig["actiu"],
+                        "Direccio": sig["direccio"],
+                        "Entrada": sig["entry"],
+                        "Marge_Min": sig["marge_min"],
+                        "Marge_Max": sig["marge_max"],
+                        "Stop_Loss": sig["sl"],
+                        "Target_1_17": sig["tp"],
+                        "Estat": "OBERTA",
+                    }
+                )
+                open_assets.add(name)
+                if len(open_assets) >= 2:
                     break
+
     if signals:
         save_csv_rows(rows)
         for s in signals:
@@ -530,25 +558,44 @@ def main():
                 ordre = "VENTA IMMEDIATA (Mercat)"
 
             msg = (
-                f"{header}\n"
-                f"• <b>Tipus d'ordre:</b> {ordre}\n"
-                f"• <b>Valor màxim:</b> {s['max_val']} (Risc màx. 350 $ – 500 $)\n"
-                f"• <b>Precio orientatiu:</b> {s['entry']}\n"
-                f"• <b>Marge vàlid (±0,15 %):</b> {s['marge_min']} – {s['marge_max']}\n"
-                f"• <b>Orden de stop:</b> {s['sl']}\n"
-                f"• <b>Orden de target:</b> {s['tp']} (1:1,7)\n"
-                f"• <b>Context:</b> {thermo_text} | VIX {vix_text}"
+                f"{header}
+"
+                f"• <b>Tipus d'ordre:</b> {ordre}
+"
+                f"• <b>Valor màxim:</b> {s['max_val']} (Risc màx. 350 $ – 500 $)
+"
+                f"• <b>Precio orientatiu:</b> {s['entry']}
+"
+                f"• <b>Marge vàlid (±0,15 %):</b> {s['marge_min']} – {s['marge_max']}
+"
+                f"• <b>Orden de stop:</b> {s['sl']}
+"
+                f"• <b>Orden de target:</b> {s['tp']} (1:1,7)
+"
+                f"• <b>Força ADX (1h):</b> {s['adx']} | VIX {vix_text}
+"
+                f"• <b>Termòmetre Cripto:</b> {thermo_text}"
             )
             send_telegram(msg)
-
     else:
+        if is_weekend:
+            sessio_txt = "Cap de setmana (Només Cripto 24/7)"
+        elif not allow_futures:
+            sessio_txt = "Tall seguretat Futurs (Cripto + Forex)"
+        else:
+            sessio_txt = "Mercat obert (Cripto + Forex + Futurs)"
+
         estat_pos = f"{len(open_trades)}/2 obertes" if open_trades else "Cap entrada confirmada"
         msg = (
-            f"✅ <b>Vigilant Actiu ({hora_str} h)</b>\n"
-            f"• <b>Sessió:</b> Mercat obert (Cripto + Futurs)\n"
-            f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}\n"
-            f"• <b>Índex Por VIX (VXZ6):</b> {vix_text}\n"
-            f"• <b>Escàner:</b> {estat_pos}"
+            f"✅ <b>Vigilant Actiu ({hora_str} h)</b>
+"
+            f"• <b>Sessió:</b> {sessio_txt}
+"
+            f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}
+"
+            f"• <b>Índex Por VIX (VXZ6):</b> {vix_text}
+"
+            f"• <b>Escàner (37 actius):</b> {estat_pos}"
         )
         send_telegram(msg)
 
