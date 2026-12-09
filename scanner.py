@@ -556,27 +556,18 @@ def main():
             else:
                 header = f"🔴 <b>ACTIVA SHORT — {s['actiu']} ({hora_str} h)</b>"
                 ordre = "VENTA IMMEDIATA (Mercat)"
-
-            msg = (
-                f"{header}\n"
-"
-                f"• <b>Tipus d'ordre:</b> {ordre}
-"
-                f"• <b>Valor màxim:</b> {s['max_val']} (Risc màx. 350 $ – 500 $)
-"
-                f"• <b>Precio orientatiu:</b> {s['entry']}
-"
-                f"• <b>Marge vàlid (±0,15 %):</b> {s['marge_min']} – {s['marge_max']}
-"
-                f"• <b>Orden de stop:</b> {s['sl']}
-"
-                f"• <b>Orden de target:</b> {s['tp']} (1:1,7)
-"
-                f"• <b>Força ADX (1h):</b> {s['adx']} | VIX {vix_text}
-"
-                f"• <b>Termòmetre Cripto:</b> {thermo_text}"
-            )
+            msg = chr(10).join([
+                f"{header}",
+                f"• <b>Tipus d'ordre:</b> {ordre}",
+                f"• <b>Valor màxim:</b> {s['max_val']} (Risc màx. 350 $ – 500 $)",
+                f"• <b>Precio orientatiu:</b> {s['entry']}",
+                f"• <b>Marge vàlid (±0,15 %):</b> {s['marge_min']} – {s['marge_max']}",
+                f"• <b>Orden de stop:</b> {s['sl']}",
+                f"• <b>Orden de target:</b> {s['tp']} (1:1,7)",
+                f"• <b>Context:</b> {thermo_text} | VIX {vix_text}",
+            ])
             send_telegram(msg)
+
     else:
         if is_weekend:
             sessio_txt = "Cap de setmana (Només Cripto 24/7)"
