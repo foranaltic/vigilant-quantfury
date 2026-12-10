@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 ================================================================================
-PROTOCOL MESTRE v3.9 — FONT ÚNICA DE VERITAT (foranaltic/vigilant-quantfury)
+PROTOCOL MESTRE v3.10 — FONT ÚNICA DE VERITAT (foranaltic/vigilant-quantfury)
 ================================================================================
 1. UNIVERS D'ACTIUS (37 actius sense accions borsàries):
    - 20 Criptomonedes 24/7: BTC, ETH, SOL, XRP, BCH, LTC, DOT, ZEC, HYPE, NEAR,
@@ -31,9 +31,10 @@ PROTOCOL MESTRE v3.9 — FONT ÚNICA DE VERITAT (foranaltic/vigilant-quantfury)
    - Execució (15m): Espelma tancada, Bollinger (20,2), gir SAR (0.02,0.02,0.2)
      en últimes 2 espelmes, Stoch RSI < 55 (LONG) o > 45 (SHORT), marge ±0,15 %.
 
-4. GESTIÓ DE RISC I AUDITORIA:
-   - Màxim 2 operacions obertes simultànies + Cooldown 2h per actiu.
+4. GESTIÓ DE RISC I AUDITORIA (CORREGIT v3.10):
+   - Límit de mostra ampliat a 5 operacions obertes simultànies + Cooldown 2h.
    - Ràtio Target 1:1,7 | Registre i tancament automàtic a operacions.csv.
+   - Parabolic SAR corregit (inicialització escalar real sense arrays).
 ================================================================================
 """
 
@@ -51,6 +52,7 @@ TZ = ZoneInfo("Europe/Madrid")
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 CSV_FILE = "operacions.csv"
+MAX_OPEN_TRADES = 5
 
 CRYPTO_ASSETS = [
     ("BTC/USD", "BTC-USD", "15.000 $ – 25.000 $"),
@@ -203,9 +205,7 @@ def compute_adx(df: pd.DataFrame, period: int = 14) -> float:
     atr = rma(tr, period)
     plus_di = 100.0 * rma(plus_dm, period) / np.where(atr == 0, 1e-9, atr)
     minus_di = 100.0 * rma(minus_dm, period) / np.where(atr == 0, 1e-9, atr)
-    dx = 100.0 * np.abs(plus_di - minus_di) / np.where(
-        (plus_di + minus_di) == 0, 1e-9, plus_di + minus_di
-    )
+    dx = 100.0 * np.abs(plus_di - minus_di) / np.where((plus_di + minus_di) == 0, 1e-9, plus_di + minus_di)
     adx = rma(dx, period)
     return float(adx[-1])
 
@@ -215,11 +215,12 @@ def compute_psar(df: pd.DataFrame, step: float = 0.02, max_step: float = 0.2) ->
     low = df["Low"].values.astype(float)
     close = df["Close"].values.astype(float)
     n = len(close)
-    psar = np.zeros(n)
-    bull = close[1] >= close[0]
+    psar = np.zeros(n, dtype=float)
+    bull = bool(close[1] >= close[0])
     af = step
-    ep = high[0] if bull else low[0]
-    psar[0] = low[0] if bull else high[0]
+    ep = float(high[1]) if bull else float(low[1])
+    psar[0] = float(low[0]) if bull else float(high[0])
+    psar[1] = psar[0]
 
     for i in range(1, n):
         prev_psar = psar[i - 1]
@@ -232,11 +233,11 @@ def compute_psar(df: pd.DataFrame, step: float = 0.02, max_step: float = 0.2) ->
             if low[i] < psar[i]:
                 bull = False
                 psar[i] = ep
-                ep = low[i]
+                ep = float(low[i])
                 af = step
             else:
                 if high[i] > ep:
-                    ep = high[i]
+                    ep = float(high[i])
                     af = min(af + step, max_step)
         else:
             psar[i] = prev_psar + af * (ep - prev_psar)
@@ -247,11 +248,11 @@ def compute_psar(df: pd.DataFrame, step: float = 0.02, max_step: float = 0.2) ->
             if high[i] > psar[i]:
                 bull = True
                 psar[i] = ep
-                ep = high[i]
+                ep = float(high[i])
                 af = step
             else:
                 if low[i] < ep:
-                    ep = low[i]
+                    ep = float(low[i])
                     af = min(af + step, max_step)
     return psar
 
@@ -377,7 +378,7 @@ def fmt_price(val: float) -> str:
         return f"{val:.2f}"
     if val >= 10:
         return f"{val:.3f}"
-    return f"{val:.4f}"
+    return f"{val:.5f}"
 
 
 def evaluate_asset(name: str, ticker: str, max_val: str, asset_type: str, crypto_bias: str) -> dict | None:
@@ -539,7 +540,7 @@ def main() -> None:
             pass
 
     signals = []
-    slots_left = max(0, 2 - len(open_trades))
+    slots_left = max(0, MAX_OPEN_TRADES - len(open_trades))
 
     if slots_left > 0:
         scan_list = [(n, tk, mv, "CRYPTO") for n, tk, mv in CRYPTO_ASSETS]
@@ -598,7 +599,7 @@ def main() -> None:
         else:
             sessio_txt = "Mercat obert (Cripto + Forex + Futurs)"
 
-        estat_pos = f"{len(open_trades)}/2 obertes" if open_trades else "Cap entrada confirmada"
+        estat_pos = f"{len(open_trades)}/{MAX_OPEN_TRADES} obertes" if open_trades else "Cap entrada confirmada"
         msg = chr(10).join([
             f"✅ <b>Vigilant Actiu ({hora_str} h)</b>",
             f"• <b>Sessió:</b> {sessio_txt}",
