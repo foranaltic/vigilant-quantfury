@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """
 ================================================================================
-PROTOCOL MESTRE v3.10 — FONT ÚNICA DE VERITAT (foranaltic/vigilant-quantfury)
+PROTOCOL MESTRE v3.11 — FONT ÚNICA DE VERITAT (foranaltic/vigilant-quantfury)
 ================================================================================
-1. UNIVERS D'ACTIUS (37 actius sense accions borsàries):
+1. UNIVERS D'ACTIUS (36 actius sense venciments mensuals):
    - 20 Criptomonedes 24/7: BTC, ETH, SOL, XRP, BCH, LTC, DOT, ZEC, HYPE, NEAR,
      ADA, AVAX, LINK, SUI, UNI, DOGE, ATOM, APT, ARB, OP.
    - 7 Divises Forex 24/5: EUR/USD, GBP/USD, USD/JPY, AUD/USD, USD/CAD,
      EUR/JPY, GBP/JPY.
-   - 10 Futurs Continus 23/5: Or (GC=F), Plata (SI=F), Coure (HG=F),
+   - 9 Futurs Continus 23/5: Or (GC=F), Plata (SI=F), Coure (HG=F),
      Petroli WTI (CL=F), Petroli Brent (BZ=F), Gas Natural (NG=F),
-     S&P 500 (ES=F), Nasdaq 100 (NQ=F), Dow Jones (YM=F), VIX (VXZ6 / ^VIX).
+     S&P 500 (ES=F), Nasdaq 100 (NQ=F), Dow Jones (YM=F).
+   - Radar VIX (^VIX): Termòmetre de Por continu (no entra en posició automàtica,
+     però avisa si detecta oportunitat extrema perquè triïs el contracte vigent).
 
 2. HORARIS I PROTECCIÓ MACROECONÒMICA (Hora Espanya / CET):
    - Candau nocturn global: 22:30 h – 09:00 h (prohibit obrir ordres).
@@ -31,10 +33,9 @@ PROTOCOL MESTRE v3.10 — FONT ÚNICA DE VERITAT (foranaltic/vigilant-quantfury)
    - Execució (15m): Espelma tancada, Bollinger (20,2), gir SAR (0.02,0.02,0.2)
      en últimes 2 espelmes, Stoch RSI < 55 (LONG) o > 45 (SHORT), marge ±0,15 %.
 
-4. GESTIÓ DE RISC I AUDITORIA (CORREGIT v3.10):
-   - Límit de mostra ampliat a 5 operacions obertes simultànies + Cooldown 2h.
+4. GESTIÓ DE RISC I AUDITORIA:
+   - Màxim 5 operacions obertes simultànies + Cooldown 2h per actiu.
    - Ràtio Target 1:1,7 | Registre i tancament automàtic a operacions.csv.
-   - Parabolic SAR corregit (inicialització escalar real sense arrays).
 ================================================================================
 """
 
@@ -97,7 +98,6 @@ FUTURES_ASSETS = [
     ("S&P 500 (ES=F)", "ES=F", "15.000 $ – 25.000 $"),
     ("NASDAQ 100 (NQ=F)", "NQ=F", "15.000 $ – 25.000 $"),
     ("DOW JONES (YM=F)", "YM=F", "15.000 $ – 25.000 $"),
-    ("VIX (VXZ6)", "^VIX", "10.000 $ – 15.000 $"),
 ]
 
 CSV_HEADERS = [
@@ -215,12 +215,11 @@ def compute_psar(df: pd.DataFrame, step: float = 0.02, max_step: float = 0.2) ->
     low = df["Low"].values.astype(float)
     close = df["Close"].values.astype(float)
     n = len(close)
-    psar = np.zeros(n, dtype=float)
+    psar = np.zeros(n)
     bull = bool(close[1] >= close[0])
     af = step
-    ep = float(high[1]) if bull else float(low[1])
+    ep = float(high[0]) if bull else float(low[0])
     psar[0] = float(low[0]) if bull else float(high[0])
-    psar[1] = psar[0]
 
     for i in range(1, n):
         prev_psar = psar[i - 1]
@@ -233,11 +232,11 @@ def compute_psar(df: pd.DataFrame, step: float = 0.02, max_step: float = 0.2) ->
             if low[i] < psar[i]:
                 bull = False
                 psar[i] = ep
-                ep = float(low[i])
+                ep = low[i]
                 af = step
             else:
                 if high[i] > ep:
-                    ep = float(high[i])
+                    ep = high[i]
                     af = min(af + step, max_step)
         else:
             psar[i] = prev_psar + af * (ep - prev_psar)
@@ -248,11 +247,11 @@ def compute_psar(df: pd.DataFrame, step: float = 0.02, max_step: float = 0.2) ->
             if high[i] > psar[i]:
                 bull = True
                 psar[i] = ep
-                ep = float(high[i])
+                ep = high[i]
                 af = step
             else:
                 if low[i] < ep:
-                    ep = float(low[i])
+                    ep = low[i]
                     af = min(af + step, max_step)
     return psar
 
@@ -310,18 +309,41 @@ def get_crypto_thermometer() -> tuple[str, str]:
     return "BLOCKED", "SENSE TENDÈNCIA (Cripto BLOQUEJAT — mercat dividit)"
 
 
-def get_vix_status() -> str:
+def get_vix_radar() -> tuple[str, str]:
+    """Llegeix ^VIX com a Termòmetre de Por i detecta moments clau per operar VIX manualment."""
     df = fetch_df("^VIX", "15m", "5d")
-    if df is None:
-        return "N/D"
-    val = float(df["Close"].iloc[-1])
+    if df is None or len(df) < 25:
+        return "N/D", ""
+    val = float(df["Close"].iloc[-2])
+    mid = float(df["Close"].rolling(20).mean().iloc[-2])
+    psar = compute_psar(df.iloc[:-1])
+    stoch = compute_stoch_rsi(df["Close"])
+
     if val < 18.0:
         label = "CALMA"
     elif val <= 25.0:
         label = "INCERTESA"
     else:
         label = "PÀNIC"
-    return f"{val:.2f} ({label})"
+
+    status_txt = f"{val:.2f} ({label})"
+    alert_txt = ""
+
+    # Avís informatiu (només al radar, sense obrir ordre al CSV):
+    # 1) Pànic extrem (> 25) girant a la baixa (oportunitat SHORT volatilitat)
+    if val > 25.0 and val < mid and psar[-1] > val and stoch > 45.0:
+        alert_txt = (
+            f"SHORT VIX (^VIX a {val:.2f} — pic de pànic girant a la baixa; "
+            f"revisa el futur VXF7/vigent a Quantfury)"
+        )
+    # 2) Complacència (< 16) amb gir alcista sobtat (oportunitat LONG volatilitat)
+    elif val < 16.0 and val > mid and psar[-1] < val and stoch < 55.0:
+        alert_txt = (
+            f"LONG VIX (^VIX a {val:.2f} — repunt des de calma extrema; "
+            f"revisa el futur VXF7/vigent a Quantfury)"
+        )
+
+    return status_txt, alert_txt
 
 
 def load_csv_rows() -> list[dict]:
@@ -506,7 +528,7 @@ def main() -> None:
 
     # Escut Macroeconòmic (±30 min notícies d'alt impacte)
     macro_blocked, macro_reason = check_macro_shield(now)
-    vix_text = get_vix_status()
+    vix_text, vix_alert = get_vix_radar()
     crypto_bias, thermo_text = get_crypto_thermometer()
 
     if macro_blocked:
@@ -514,7 +536,7 @@ def main() -> None:
             f"🛡️ <b>ESCUT MACRO ACTIU ({hora_str} h)</b>",
             f"• <b>Bloqueig temporal (±30 min):</b> {macro_reason}",
             f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}",
-            f"• <b>Índex Por VIX (VXZ6):</b> {vix_text}",
+            f"• <b>Termòmetre Por VIX (^VIX):</b> {vix_text}",
             "• <b>Escàner:</b> Pausat per notícia d'alt impacte",
         ])
         send_telegram(msg)
@@ -526,6 +548,14 @@ def main() -> None:
     allow_futures = (not is_weekend) and (
         not (is_friday and t_minutes >= (19 * 60 + 30))
     ) and (not (weekday < 4 and t_minutes >= (21 * 60)))
+
+    if vix_alert and allow_futures:
+        msg_vix = chr(10).join([
+            f"🌪️ <b>RADAR VIX — OPORTUNITAT MANUAL ({hora_str} h)</b>",
+            f"• <b>Senyal detectat:</b> {vix_alert}",
+            "• <b>Nota:</b> No s'ha registrat al CSV; comprova el venciment vigent i les 4 captures abans d'entrar.",
+        ])
+        send_telegram(msg_vix)
 
     open_trades = [r for r in rows if r.get("Estat") == "OBERTA"]
     open_assets = {r["Actiu"] for r in open_trades}
@@ -597,15 +627,15 @@ def main() -> None:
         elif not allow_futures:
             sessio_txt = "Tall seguretat Futurs (Cripto + Forex)"
         else:
-            sessio_txt = "Mercat obert (Cripto + Forex + Futurs)"
+            sessio_txt = "Mercat obert (36 actius: Cripto + Forex + Futurs)"
 
         estat_pos = f"{len(open_trades)}/{MAX_OPEN_TRADES} obertes" if open_trades else "Cap entrada confirmada"
         msg = chr(10).join([
             f"✅ <b>Vigilant Actiu ({hora_str} h)</b>",
             f"• <b>Sessió:</b> {sessio_txt}",
             f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}",
-            f"• <b>Índex Por VIX (VXZ6):</b> {vix_text}",
-            f"• <b>Escàner (37 actius):</b> {estat_pos}",
+            f"• <b>Termòmetre Por VIX (^VIX):</b> {vix_text}",
+            f"• <b>Escàner (36 actius):</b> {estat_pos}",
         ])
         send_telegram(msg)
 
