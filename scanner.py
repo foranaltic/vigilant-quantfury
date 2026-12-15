@@ -616,11 +616,11 @@ def main() -> None:
 
         estat_pos = f"{len(open_trades)}/{MAX_OPEN_TRADES} obertes" if open_trades else "Cap entrada confirmada"
         msg = chr(10).join([
-            f"✅ **Vigilant Actiu v4.0 ({hora_str} h)**",
-            f"• **Sessió:** {sessio_txt}",
-            f"• **Termòmetre Cripto (4h):** {thermo_text}",
-            f"• **Termòmetre Por VIX (^VIX):** {vix_text}",
-            f"• **Escàner (36 actius):** {estat_pos}",
+            f"🔵 <b>Vigilant Actiu v4.0 ({hora_str} h)</b>",
+            f"• <b>Sessió:</b> {sessio_txt}",
+            f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}",
+            f"• <b>Termòmetre Por VIX (^VIX):</b> {vix_text}",
+            f"• <b>Escàner (36 actius):</b> {estat_pos}",
         ])
         send_telegram(msg)
 
