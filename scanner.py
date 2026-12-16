@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 ================================================================================
-PROTOCOL MESTRE v4.1 — BLINDATGE TOTAL (foranaltic/vigilant-quantfury)
+PROTOCOL MESTRE v4.2 — BLINDATGE MACRO & CRIPTO (foranaltic/vigilant-quantfury)
 ================================================================================
 1. UNIVERS D'ACTIUS (36 actius sense venciments mensuals):
    - 20 Criptomonedes 24/7: BTC, ETH, SOL, XRP, BCH, LTC, DOT, ZEC, HYPE, NEAR,
@@ -13,35 +13,36 @@ PROTOCOL MESTRE v4.1 — BLINDATGE TOTAL (foranaltic/vigilant-quantfury)
      S&P 500 (ES=F), Nasdaq 100 (NQ=F), Dow Jones (YM=F).
    - Radar VIX (^VIX): Termòmetre de Por continu + avís d'oportunitats extremes.
 
-2. HORARIS I PROTECCIÓ MACROECONÒMICA (Hora Espanya / CET):
+2. HORARIS I PROTECCIÓ MACROECONÒMICA / CRIPTO (Hora Espanya / CET):
    - Candau nocturn global: 22:30 h – 09:00 h (prohibit obrir ordres).
    - Finestra freda d'obertura EUA/Futurs: No obre futurs abans de les 09:45 h
      ni després de les 21:00 h CET (divendres tall a les 19:30 h CET).
    - Quarantena obertura EUA: 13:45 h – 15:45 h (prohibit obrir ordres).
-   - Escut Calendari Econòmic (±30 min): Bloqueja noves entrades 30 min abans i
-     30 min després de notícies d'alt impacte (FOMC, Fed, CPI, NFP, BCE, BoJ).
+   - Escut Calendari Econòmic (±45 min): Bloqueja noves entrades 45 min abans i
+     45 min després de notícies d'alt impacte (FOMC, Fed, CPI, NFP, Retail Sales,
+     BCE, BoE, BoJ).
+   - Escut Esdeveniments Especials Cripto & Venciments Opcions BTC:
+     * Bloqueja noves entrades en Cripto durant dates crítiques configurades
+       (p. ex. 18/12 límit fusió Trump Media, 25/12 venciment opcions BTC).
+     * Bloqueja automàticament Cripto cada últim divendres de mes de 09:00 h a
+       11:00 h CET (venciment mensual/trimestral d'opcions Deribit 08:00 UTC).
    - Barrera Institucional BoJ: Bloqueja LONG en USD/JPY >= 160.50 (zona 161.00).
 
-3. NOU PROTOCOL D'EFICIÈNCIA v4.1 (Blindatge anti-trampes):
-   - Alineació de tendència: 4h i 1h en la mateixa direcció + ADX(14) > 22
-     (Cripto/Forex) o ADX(14) > 25 (Futurs) + EMA(50) en 15m a favor i pendent
-     coherent.
+3. PROTOCOL D'EFICIÈNCIA v4.2:
+   - Kill-Switch Diari: Si hi ha >= 2 operacions negatives (-2,0 R) el mateix dia,
+     atura noves entrades fins l'endemà a les 09:00 h CET.
+   - Alineació de tendència: 4h, 1h i EMA(50) en 15m a favor + ADX(14) > 22
+     (Cripto/Forex) o ADX(14) > 25 (Futurs).
    - Termòmetre Cripto (4h): BTC + ETH alineats + mínim 4/6 del bloc principal.
-   - Encreuament real Stoch RSI K/D (15m):
-       * LONG: K creua per sobre de D, K > 20 i K < 65 (venint de < 35) +
-         espelma anterior sense tocar banda inferior de Bollinger.
-       * SHORT: K creua per sota de D, K < 80 i K > 35 (venint de > 65) +
-         espelma anterior sense tocar banda superior (evita walking the band).
-   - Ruptura real d'estructura (15m): L'espelma tancada trenca el màxim (LONG)
-     o mínim (SHORT) de les 3 espelmes anteriors + gir Parabolic SAR.
-   - Kill-Switch Diari: Si el CSV acumula 2 pèrdues (-2,0R) el mateix dia,
-     atura totes les noves entrades fins l'endemà a les 09:00 h CET.
-   - Stop-Loss dinàmic: 1,8 × ATR(14) d'1h (límit màx. 2,5 %) + valor màxim
-     reduït en Cripto (3.000 $ – 5.000 $) per protegir el marge manual.
-   - Ràtio Target: 1:1,6 | Icona blava (🔵) per al seguiment de Vigilant Actiu.
+   - Stoch RSI Blindat (15m): Recàrrega (< 35 LONG / > 65 SHORT) + encreuament
+     real K > D (amb K > 20 en LONG) o K < D (amb K < 80 en SHORT).
+   - Ruptura real d'estructura (15m): Espelma tancada trencant màxim/mínim de
+     3 espelmes anteriors + gir Parabolic SAR + filtre anti-walking the band.
+   - Stop-Loss dinàmic: 1,8 × ATR(14) d'1h (límit màx. 2,5 %) | Target 1:1,6.
 ================================================================================
 """
 
+import calendar
 import csv
 import os
 import xml.etree.ElementTree as ET
@@ -59,6 +60,13 @@ CSV_FILE = "operacions.csv"
 MAX_OPEN_TRADES = 5
 MAX_DAILY_LOSSES = 2
 RR_RATIO = 1.6
+
+# Dates i finestres horàries (CET) d'esdeveniments especials que afecten Cripto
+# Format: ("YYYY-MM-DD", hora_inici_HHMM, hora_fi_HHMM, "Descripció")
+SPECIAL_CRYPTO_EVENTS = [
+    ("2026-12-18", "09:00", "22:30", "Límit fusió Trump Media (garantia BTC) + Decisió BoJ"),
+    ("2026-12-25", "09:00", "22:30", "Venciment trimestral d'opcions BTC (9.840 M$)"),
+]
 
 CRYPTO_ASSETS = [
     ("BTC/USD", "BTC-USD", "3.000 $ – 5.000 $"),
@@ -135,6 +143,7 @@ def send_telegram(text: str) -> None:
 
 
 def check_macro_shield(now_cet: datetime) -> tuple[bool, str]:
+    """Comprova notícies vermelles (High Impact) ±45 min a ForexFactory XML."""
     url = "https://nfs.faireconomy.media/ff_calendar_thisweek.xml"
     relevant_currencies = {"USD", "EUR", "JPY", "GBP"}
     try:
@@ -157,10 +166,32 @@ def check_macro_shield(now_cet: datetime) -> tuple[bool, str]:
             )
             dt_cet = dt_utc.astimezone(TZ)
             diff_min = abs((now_cet - dt_cet).total_seconds()) / 60.0
-            if diff_min <= 30.0:
+            if diff_min <= 45.0:
                 return True, f"{currency}: {title} ({dt_cet.strftime('%H:%M')} h)"
     except Exception:
         return False, ""
+    return False, ""
+
+
+def check_crypto_event_shield(now_cet: datetime) -> tuple[bool, str]:
+    """Bloqueja Cripto en dates crítiques o en venciments mensuals d'opcions BTC (Deribit)."""
+    today_str = now_cet.strftime("%Y-%m-%d")
+    t_minutes = now_cet.hour * 60 + now_cet.minute
+
+    # 1) Dates especials configurades manualment
+    for ev_date, start_hm, end_hm, desc in SPECIAL_CRYPTO_EVENTS:
+        if today_str == ev_date:
+            sh, sm = map(int, start_hm.split(":"))
+            eh, em = map(int, end_hm.split(":"))
+            if (sh * 60 + sm) <= t_minutes <= (eh * 60 + em):
+                return True, desc
+
+    # 2) Últim divendres de cada mes entre 09:00 h i 11:00 h CET (venciment opcions 08:00 UTC)
+    if now_cet.weekday() == 4:
+        last_day = calendar.monthrange(now_cet.year, now_cet.month)[1]
+        if (last_day - now_cet.day) < 7 and (9 * 60) <= t_minutes <= (11 * 60):
+            return True, "Venciment mensual d'opcions BTC/ETH (08:00 UTC / 09:00–11:00 CET)"
+
     return False, ""
 
 
@@ -220,7 +251,7 @@ def compute_psar(df: pd.DataFrame, step: float = 0.02, max_step: float = 0.2) ->
     close = df["Close"].values.astype(float)
     n = len(close)
     psar = np.zeros(n)
-    bull = bool(close[1] >= close[0])
+    bull = bool(close[1] >= close[0]) if n > 1 else True
     af = step
     ep = float(high[0]) if bull else float(low[0])
     psar[0] = float(low[0]) if bull else float(high[0])
@@ -260,9 +291,7 @@ def compute_psar(df: pd.DataFrame, step: float = 0.02, max_step: float = 0.2) ->
     return psar
 
 
-def compute_stoch_rsi_kd(
-    close: pd.Series, period: int = 14, k_smooth: int = 3, d_smooth: int = 3
-) -> tuple[pd.Series, pd.Series]:
+def compute_stoch_rsi_kd(close: pd.Series, period: int = 14, k_smooth: int = 3, d_smooth: int = 3) -> tuple[pd.Series, pd.Series]:
     delta = close.diff()
     gain = delta.clip(lower=0.0)
     loss = -delta.clip(upper=0.0)
@@ -323,8 +352,8 @@ def get_vix_radar() -> tuple[str, str]:
     mid = float(df["Close"].rolling(20).mean().iloc[-2])
     psar = compute_psar(df.iloc[:-1])
     k_series, d_series = compute_stoch_rsi_kd(df["Close"])
-    k_now = float(k_series.iloc[-2])
-    d_now = float(d_series.iloc[-2])
+    k_val = float(k_series.iloc[-2])
+    d_val = float(d_series.iloc[-2])
 
     if val < 18.0:
         label = "CALMA"
@@ -336,12 +365,12 @@ def get_vix_radar() -> tuple[str, str]:
     status_txt = f"{val:.2f} ({label})"
     alert_txt = ""
 
-    if val > 25.0 and val < mid and psar[-1] > val and k_now < d_now and k_now < 80.0:
+    if val > 25.0 and val < mid and psar[-1] > val and k_val < d_val and k_val < 80.0:
         alert_txt = (
             f"SHORT VIX (^VIX a {val:.2f} — pic de pànic girant a la baixa; "
             f"revisa el futur VXF7/vigent a Quantfury)"
         )
-    elif val < 16.0 and val > mid and psar[-1] < val and k_now > d_now and k_now > 20.0:
+    elif val < 16.0 and val > mid and psar[-1] < val and k_val > d_val and k_val > 20.0:
         alert_txt = (
             f"LONG VIX (^VIX a {val:.2f} — repunt des de calma extrema; "
             f"revisa el futur VXF7/vigent a Quantfury)"
@@ -362,16 +391,6 @@ def save_csv_rows(rows: list[dict]) -> None:
         writer = csv.DictWriter(f, fieldnames=CSV_HEADERS)
         writer.writeheader()
         writer.writerows(rows)
-
-
-def count_today_losses(rows: list[dict], today_str: str) -> int:
-    losses = 0
-    for r in rows:
-        dt_str = (r.get("Data_Hora") or "").strip()
-        estat = (r.get("Estat") or "").strip()
-        if dt_str.startswith(today_str) and estat.startswith("NEGATIU"):
-            losses += 1
-    return losses
 
 
 def update_open_trades(rows: list[dict]) -> list[dict]:
@@ -409,6 +428,15 @@ def update_open_trades(rows: list[dict]) -> list[dict]:
     return rows
 
 
+def count_today_losses(rows: list[dict], now_cet: datetime) -> int:
+    today_prefix = now_cet.strftime("%Y-%m-%d")
+    losses = 0
+    for r in rows:
+        if r.get("Data_Hora", "").startswith(today_prefix) and "NEGATIU" in r.get("Estat", ""):
+            losses += 1
+    return losses
+
+
 def fmt_price(val: float) -> str:
     if val >= 1000:
         return f"{val:.2f}"
@@ -423,7 +451,7 @@ def evaluate_asset(name: str, ticker: str, max_val: str, asset_type: str, crypto
 
     df15 = fetch_df(ticker, "15m", "5d")
     df1h = fetch_df(ticker, "1h", "14d")
-    if df15 is None or df1h is None or len(df1h) < 35 or len(df15) < 55:
+    if df15 is None or df1h is None or len(df1h) < 55 or len(df15) < 55:
         return None
 
     df4h = df1h.resample("4h").agg(
@@ -456,23 +484,24 @@ def evaluate_asset(name: str, ticker: str, max_val: str, asset_type: str, crypto
     if asset_type == "CRYPTO" and dir_4h != crypto_bias:
         return None
 
-    # Espelma tancada (-2), estructura 3 espelmes anteriors (-5:-2), Bollinger (20,2) i EMA(50) en 15m
+    # Dades de 15m (espelma tancada -2)
     c_15 = float(df15["Close"].iloc[-2])
     o_15 = float(df15["Open"].iloc[-2])
-    h_prev = float(df15["High"].iloc[-3])
-    l_prev = float(df15["Low"].iloc[-3])
+    h_15 = float(df15["High"].iloc[-2])
+    l_15 = float(df15["Low"].iloc[-2])
+    prev_h_15 = float(df15["High"].iloc[-3])
+    prev_l_15 = float(df15["Low"].iloc[-3])
 
-    bb_mid_series = df15["Close"].rolling(20).mean()
-    bb_std_series = df15["Close"].rolling(20).std()
-    mid_15 = float(bb_mid_series.iloc[-2])
-    upper_15 = float((bb_mid_series + 2.0 * bb_std_series).iloc[-2])
-    lower_15 = float((bb_mid_series - 2.0 * bb_std_series).iloc[-2])
-    upper_prev = float((bb_mid_series + 2.0 * bb_std_series).iloc[-3])
-    lower_prev = float((bb_mid_series - 2.0 * bb_std_series).iloc[-3])
+    bb_mid = df15["Close"].rolling(20).mean()
+    bb_std = df15["Close"].rolling(20).std()
+    mid_15 = float(bb_mid.iloc[-2])
+    upper_15 = float((bb_mid + 2.0 * bb_std).iloc[-2])
+    lower_15 = float((bb_mid - 2.0 * bb_std).iloc[-2])
+    prev_upper_15 = float((bb_mid + 2.0 * bb_std).iloc[-3])
+    prev_lower_15 = float((bb_mid - 2.0 * bb_std).iloc[-3])
 
-    ema50_series = df15["Close"].ewm(span=50, adjust=False).mean()
-    ema50_now = float(ema50_series.iloc[-2])
-    ema50_prev = float(ema50_series.iloc[-3])
+    ema50_15 = float(df15["Close"].ewm(span=50, adjust=False).mean().iloc[-2])
+    ema50_prev = float(df15["Close"].ewm(span=50, adjust=False).mean().iloc[-3])
 
     prev3_high = float(df15["High"].iloc[-5:-2].max())
     prev3_low = float(df15["Low"].iloc[-5:-2].min())
@@ -482,7 +511,6 @@ def evaluate_asset(name: str, ticker: str, max_val: str, asset_type: str, crypto
     k_now = float(k_series.iloc[-2])
     d_now = float(d_series.iloc[-2])
     k_prev = float(k_series.iloc[-3])
-    d_prev = float(d_series.iloc[-3])
     k_recent_min = float(k_series.iloc[-6:-2].min())
     k_recent_max = float(k_series.iloc[-6:-2].max())
 
@@ -492,36 +520,26 @@ def evaluate_asset(name: str, ticker: str, max_val: str, asset_type: str, crypto
 
     direction = None
     if dir_4h == "LONG":
-        # 1) Preu sobre EMA(50) i EMA(50) no caient + tancament dins bandes de Bollinger
-        trend_15m_ok = (c_15 > ema50_now) and (ema50_now >= ema50_prev) and (lower_15 < c_15 < upper_15)
-        # 2) Evita comprar després d'una espelma enganxada a banda inferior (falling knife)
-        no_band_walk = l_prev > lower_prev
-        # 3) Ruptura de màxim de 3 espelmes + SAR alcista
-        breakout_up = (c_15 > o_15) and (c_15 > mid_15) and (c_15 > prev3_high) and (psar_15[-1] < c_15)
-        # 4) Encreuament real K > D amb K > 20, K < 65 i recàrrega recent < 35
-        stoch_cross_up = (
-            (k_now > d_now)
-            and (k_prev <= d_prev or k_now > k_prev)
-            and (20.0 < k_now < 65.0)
-            and (k_recent_min < 35.0)
-        )
-        if trend_15m_ok and no_band_walk and breakout_up and stoch_cross_up:
+        # 1) Tendència EMA 50 alcista + ruptura màxim 3 espelmes + dins de Bollinger
+        trend_ok = (c_15 > ema50_15) and (ema50_15 >= ema50_prev)
+        breakout_up = (c_15 > o_15) and (c_15 > mid_15) and (c_15 > prev3_high) and (c_15 < upper_15)
+        # 2) Anti-walking the band baixista previ + Parabolic SAR alcista
+        not_walking_lower = (prev_l_15 > prev_lower_15) and (l_15 > lower_15)
+        sar_bull = psar_15[-1] < c_15
+        # 3) Stoch RSI venint de recàrrega (< 35), creuant K > D i per sobre de 20
+        stoch_ok = (k_recent_min < 35.0) and (k_now > d_now) and (k_now > k_prev) and (20.0 < k_now < 65.0)
+        if trend_ok and breakout_up and not_walking_lower and sar_bull and stoch_ok:
             direction = "LONG"
     else:
-        # 1) Preu sota EMA(50) i EMA(50) no pujant + tancament dins bandes de Bollinger
-        trend_15m_ok = (c_15 < ema50_now) and (ema50_now <= ema50_prev) and (lower_15 < c_15 < upper_15)
-        # 2) Evita vendre contra un ral·li enganxat a la banda superior (walking the band, cas AVAX)
-        no_band_walk = h_prev < upper_prev
-        # 3) Ruptura de mínim de 3 espelmes + SAR baixista
-        breakout_down = (c_15 < o_15) and (c_15 < mid_15) and (c_15 < prev3_low) and (psar_15[-1] > c_15)
-        # 4) Encreuament real K < D amb K < 80, K > 35 i recàrrega recent > 65
-        stoch_cross_down = (
-            (k_now < d_now)
-            and (k_prev >= d_prev or k_now < k_prev)
-            and (35.0 < k_now < 80.0)
-            and (k_recent_max > 65.0)
-        )
-        if trend_15m_ok and no_band_walk and breakout_down and stoch_cross_down:
+        # 1) Tendència EMA 50 baixista + ruptura mínim 3 espelmes + dins de Bollinger
+        trend_ok = (c_15 < ema50_15) and (ema50_15 <= ema50_prev)
+        breakout_down = (c_15 < o_15) and (c_15 < mid_15) and (c_15 < prev3_low) and (c_15 > lower_15)
+        # 2) Anti-walking the band alcista (evita vendre monedes enganxades a banda superior)
+        not_walking_upper = (prev_h_15 < prev_upper_15) and (h_15 < upper_15)
+        sar_bear = psar_15[-1] > c_15
+        # 3) Stoch RSI venint de recàrrega (> 65), creuant K < D i per sota de 80
+        stoch_ok = (k_recent_max > 65.0) and (k_now < d_now) and (k_now < k_prev) and (35.0 < k_now < 80.0)
+        if trend_ok and breakout_down and not_walking_upper and sar_bear and stoch_ok:
             direction = "SHORT"
 
     if not direction:
@@ -558,7 +576,6 @@ def evaluate_asset(name: str, ticker: str, max_val: str, asset_type: str, crypto
 def main() -> None:
     now = datetime.now(TZ)
     hora_str = now.strftime("%H:%M")
-    today_str = now.strftime("%Y-%m-%d")
     t_minutes = now.hour * 60 + now.minute
     weekday = now.weekday()
 
@@ -572,27 +589,26 @@ def main() -> None:
     if (13 * 60 + 45) <= t_minutes < (15 * 60 + 45):
         return
 
-    vix_text, vix_alert = get_vix_radar()
-    crypto_bias, thermo_text = get_crypto_thermometer()
-
-    # Kill-Switch Diari: atura noves entrades si ja hi ha 2 pèrdues avui
-    today_losses = count_today_losses(rows, today_str)
+    # Kill-Switch Diari (màx. 2 pèrdues al dia)
+    today_losses = count_today_losses(rows, now)
     if today_losses >= MAX_DAILY_LOSSES:
-        msg = chr(10).join([
+        msg_ks = chr(10).join([
             f"🛑 <b>KILL-SWITCH DIARI ACTIU ({hora_str} h)</b>",
-            f"• <b>Motiu:</b> Assolit el límit de {today_losses} pèrdues (-{today_losses}.0R) avui ({today_str}).",
-            f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}",
-            f"• <b>Termòmetre Por VIX (^VIX):</b> {vix_text}",
-            "• <b>Escàner:</b> Bloquejat fins demà a les 09:00 h CET per protegir el saldo.",
+            f"• <b>Motiu:</b> S'han assolit {today_losses} operacions negatives avui (-{today_losses}.0 R).",
+            "• <b>Acció:</b> Noves entrades bloquejades fins demà a les 09:00 h CET.",
         ])
-        send_telegram(msg)
+        send_telegram(msg_ks)
         return
 
     macro_blocked, macro_reason = check_macro_shield(now)
+    crypto_event_blocked, crypto_event_reason = check_crypto_event_shield(now)
+    vix_text, vix_alert = get_vix_radar()
+    crypto_bias, thermo_text = get_crypto_thermometer()
+
     if macro_blocked:
         msg = chr(10).join([
             f"🛡️ <b>ESCUT MACRO ACTIU ({hora_str} h)</b>",
-            f"• <b>Bloqueig temporal (±30 min):</b> {macro_reason}",
+            f"• <b>Bloqueig temporal (±45 min):</b> {macro_reason}",
             f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}",
             f"• <b>Termòmetre Por VIX (^VIX):</b> {vix_text}",
             "• <b>Escàner:</b> Pausat per notícia d'alt impacte",
@@ -634,7 +650,9 @@ def main() -> None:
     slots_left = max(0, MAX_OPEN_TRADES - len(open_trades))
 
     if slots_left > 0:
-        scan_list = [(n, tk, mv, "CRYPTO") for n, tk, mv in CRYPTO_ASSETS]
+        scan_list = []
+        if not crypto_event_blocked:
+            scan_list += [(n, tk, mv, "CRYPTO") for n, tk, mv in CRYPTO_ASSETS]
         if allow_forex:
             scan_list += [(n, tk, mv, "FOREX") for n, tk, mv in FOREX_ASSETS]
         if allow_futures:
@@ -674,7 +692,7 @@ def main() -> None:
             msg = chr(10).join([
                 f"{header}",
                 f"• <b>Tipus d'ordre:</b> {ordre}",
-                f"• <b>Valor màxim:</b> {s['max_val']}",
+                f"• <b>Valor màxim:</b> {s['max_val']} (Risc màx. 350 $ – 500 $)",
                 f"• <b>Precio orientatiu:</b> {s['entry']}",
                 f"• <b>Marge vàlid (±0,15 %):</b> {s['marge_min']} – {s['marge_max']}",
                 f"• <b>Orden de stop:</b> {s['sl']} (1,8x ATR)",
@@ -690,13 +708,18 @@ def main() -> None:
         else:
             sessio_txt = "Mercat obert (36 actius: Cripto + Forex + Futurs)"
 
+        if crypto_event_blocked:
+            crypto_status_line = f"🛡️ Cripto BLOQUEJAT: {crypto_event_reason}"
+        else:
+            crypto_status_line = thermo_text
+
         estat_pos = f"{len(open_trades)}/{MAX_OPEN_TRADES} obertes" if open_trades else "Cap entrada confirmada"
         msg = chr(10).join([
-            f"🔵 <b>Vigilant Actiu v4.1 ({hora_str} h)</b>",
+            f"🔵 <b>Vigilant Actiu v4.2 ({hora_str} h)</b>",
             f"• <b>Sessió:</b> {sessio_txt}",
-            f"• <b>Termòmetre Cripto (4h):</b> {thermo_text}",
+            f"• <b>Termòmetre Cripto (4h):</b> {crypto_status_line}",
             f"• <b>Termòmetre Por VIX (^VIX):</b> {vix_text}",
-            f"• <b>Escàner (36 actius):</b> {estat_pos}",
+            f"• <b>Escàner (36 actius):</b> {estat_pos} | Pèrdues avui: {today_losses}/{MAX_DAILY_LOSSES}",
         ])
         send_telegram(msg)
 
